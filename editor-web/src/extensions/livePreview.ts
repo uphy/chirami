@@ -36,6 +36,8 @@ const TASK_MARK_RE   = /^ \[([ xX])\](?=[ \t])/;
 const HEADING_NODE_RE = /^(ATXHeading|SetextHeading)[1-6]$/;
 const BQ_PREFIX_RE   = /^(>\s?)+/;
 const GUTTER_EM      = 1.0;
+// Extra indentation per nesting level.
+const LEVEL_INDENT_EM = 1.5;
 // Task items use a wider gutter: 16px checkbox + ~10px gap (design gap: 10).
 // At 13px font: 1.9em ≈ 24.7px → ~8.7px gap. At 14px: 1.9em = 26.6px → ~10.6px gap.
 const TASK_GUTTER_EM = 1.9;
@@ -362,29 +364,32 @@ class LivePreviewPlugin {
             if (firstVisitForLine) {
               processedListLineStarts.add(itemLine.from);
             }
-            // node.from points to the list marker character ('-', '*', '+').
-            // Any leading indent spaces come before node.from on the same line.
-            const nodeOffset = node.from - itemLine.from;
+            // Use the marker, not node.from: an item indented further than its
+            // parent's text (e.g. four spaces under "- ") starts at the parent's
+            // content column, with the rest of its indent inside the node.
+            const markFrom = node.node.getChild("ListMark")?.from ?? node.from;
+            const markOffset = markFrom - itemLine.from;
             const lineText = itemLine.text;
-            const textFromNode = lineText.slice(nodeOffset);
-            const match = LIST_MARK_RE.exec(textFromNode);
-            const orderedMatch = match ? null : ORDERED_MARK_RE.exec(textFromNode);
+            const textFromMark = lineText.slice(markOffset);
+            const match = LIST_MARK_RE.exec(textFromMark);
+            const orderedMatch = match ? null : ORDERED_MARK_RE.exec(textFromMark);
             if (!match && !orderedMatch) return;
 
-            const afterMark = textFromNode.slice(1);
+            const afterMark = textFromMark.slice(1);
             const taskMatch = match ? TASK_MARK_RE.exec(afterMark) : null;
 
             const onCursorLine = itemLine.number === cursorLine;
-            const tabSize = view.state.tabSize;
 
-            // Compute depth from indent spaces before node.from, excluding any
-            // blockquote prefix (">" + optional space) at the start of the line.
-            const charsBeforeMarker = lineText.slice(0, nodeOffset);
-            const bqPrefixMatch = BQ_PREFIX_RE.exec(charsBeforeMarker);
-            const bqPrefixLen = bqPrefixMatch ? bqPrefixMatch[0].length : 0;
-            const indentText = charsBeforeMarker.slice(bqPrefixLen);
-            let depth = 0;
-            for (const c of indentText) depth += c === "\t" ? tabSize : 1;
+            // Indent by nesting level, not by the whitespace in the file: siblings
+            // written with a tab, two spaces or four spaces must line up.
+            let level = 0;
+            for (let p = node.node.parent; p; p = p.parent) {
+              if (p.name === "ListItem") level++;
+            }
+
+            // The indent before the marker, after any blockquote prefix
+            // (">" + optional space), is hidden below.
+            const bqPrefixLen = BQ_PREFIX_RE.exec(lineText.slice(0, markOffset))?.[0].length ?? 0;
 
             const effectiveGutterEm = taskMatch ? TASK_GUTTER_EM : GUTTER_EM;
             // Bullets/tasks replace the marker with a fixed-width widget, so the
@@ -394,17 +399,17 @@ class LivePreviewPlugin {
             const gutter = orderedMatch
               ? `${orderedMatch[0].length + 1}ch`
               : `${effectiveGutterEm}em`;
-            const totalIndent = `calc(${depth * 0.5}em + ${gutter})`;
+            const totalIndent = `calc(${level * LEVEL_INDENT_EM}em + ${gutter})`;
 
-            // Use node.from (not itemLine.from) as the base so positions are correct
+            // Use markFrom (not itemLine.from) as the base so positions are correct
             // both inside and outside blockquotes.
             let prefixTo: number;
             if (taskMatch) {
-              prefixTo = node.from + 1 + taskMatch[0].length + 1;
+              prefixTo = markFrom + 1 + taskMatch[0].length + 1;
             } else if (orderedMatch) {
-              prefixTo = node.from + orderedMatch[0].length + 1;
+              prefixTo = markFrom + orderedMatch[0].length + 1;
             } else {
-              prefixTo = node.from + 2;
+              prefixTo = markFrom + 2;
             }
 
             // Cursor lines: --list-gutter = the full indent so the raw prefix starts at 0
@@ -425,8 +430,8 @@ class LivePreviewPlugin {
               // This keeps the bullet/checkbox widget visually at the correct indent
               // while padding-left controls the wrap-line alignment.
               const indentStartPos = itemLine.from + bqPrefixLen;
-              if (indentStartPos < node.from) {
-                decorations.push(HIDDEN_DECORATION.range(indentStartPos, node.from));
+              if (indentStartPos < markFrom) {
+                decorations.push(HIDDEN_DECORATION.range(indentStartPos, markFrom));
               }
 
               if (taskMatch) {
@@ -434,11 +439,11 @@ class LivePreviewPlugin {
                 if (checked) {
                   decorations.push(Decoration.line({ class: "cm-task-checked" }).range(itemLine.from));
                 }
-                const innerPos = node.from + 3; // skip '-', ' ', '[' to reach checkbox char
+                const innerPos = markFrom + 3; // skip '-', ' ', '[' to reach checkbox char
                 // Keep the task prefix boundary at contentStart so Enter -> Tab on
                 // empty task items leaves the caret after "- [ ] " rather than
                 // snapping before the rendered checkbox widget.
-                decorations.push(HIDDEN_DECORATION.range(node.from, prefixTo));
+                decorations.push(HIDDEN_DECORATION.range(markFrom, prefixTo));
                 decorations.push(
                   Decoration.widget({ widget: new CheckboxWidget(checked, innerPos), side: -1 })
                     .range(prefixTo)
@@ -447,12 +452,12 @@ class LivePreviewPlugin {
                 // Keep the number as text, but box it into exactly one gutter
                 // width so wrapped lines line up with the item text.
                 decorations.push(
-                  ORDERED_MARKER.range(node.from, prefixTo)
+                  ORDERED_MARKER.range(markFrom, prefixTo)
                 );
               } else {
                 decorations.push(
                   Decoration.replace({ widget: new BulletWidget(GUTTER_EM) })
-                    .range(node.from, prefixTo)
+                    .range(markFrom, prefixTo)
                 );
               }
             }

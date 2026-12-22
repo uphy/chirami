@@ -71,4 +71,20 @@ describe("rendered bullets", () => {
     const v = open("- a\n    - b\n        - c\n- f\n", "f");
     expect(v.contentDOM.querySelectorAll(".cm-bullet-widget")).toHaveLength(4);
   });
+
+  it("shows checkboxes and top-level bullets that are indented further than needed", () => {
+    const v = open(" - a\n\t- [ ] b\n        - [x] c\n- f\n", "f");
+    expect(v.contentDOM.querySelectorAll(".cm-bullet-widget")).toHaveLength(2);
+    expect(v.contentDOM.querySelectorAll(".cm-checkbox-gutter input")).toHaveLength(2);
+    expect(shownLines(v)).toEqual(["a", "b", "c", "f", ""]);
+  });
+
+  it("indents items of the same level equally, however the file indents them", () => {
+    const v = open("- a\n  - b\n- c\n    - d\n- e\n\t- f\n- g\n", "g");
+    const indents = Array.from(v.contentDOM.querySelectorAll<HTMLElement>(".cm-list-item"), (line) =>
+      line.style.getPropertyValue("--list-indent"));
+    expect(new Set([0, 2, 4, 6].map((i) => indents[i])).size).toBe(1);
+    expect(new Set([1, 3, 5].map((i) => indents[i])).size).toBe(1);
+    expect(indents[1]).not.toBe(indents[0]);
+  });
 });
