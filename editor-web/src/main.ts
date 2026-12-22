@@ -9,15 +9,24 @@ const container = document.getElementById("editor")!;
 let suppressChangeNotification = false;
 let windowActive = false;
 
-const debouncedContentChanged = debounce((text: string) => {
+// The edited text that Swift does not know about yet.
+let unsentText: string | null = null;
+
+function sendUnsentText(): void {
+  if (unsentText === null) return;
+  const text = unsentText;
+  unsentText = null;
   postToSwift({ type: "contentChanged", text });
-}, 300);
+}
+
+const debouncedSendUnsentText = debounce(sendUnsentText, 300);
 
 const view = createEditor(container, {
   // Guard is checked at call time so setContent echo-back is suppressed before debounce.
   onContentChanged: (text) => {
     if (suppressChangeNotification) return;
-    debouncedContentChanged(text);
+    unsentText = text;
+    debouncedSendUnsentText();
   },
   onCursorChanged: debounce((offset, line) => {
     postToSwift({ type: "cursorChanged", offset, line });
@@ -116,6 +125,15 @@ view.contentDOM.addEventListener("keydown", (e) => {
 
 exposeApi({
   setContent: (text) => {
+    if (unsentText !== null && unsentText !== text) {
+      // The user edited the note before this change arrived. Unsaved edits win,
+      // as in NoteContentModel.reloadIfNeeded; showing the new text here would
+      // leave the screen and the file with different content.
+      sendUnsentText();
+      postToSwift({ type: "log", level: "warn", message: "External change conflicts with unsaved edits; keeping the edits" });
+      return;
+    }
+    unsentText = null;
     suppressChangeNotification = true;
     try {
       setEditorContent(view, text);

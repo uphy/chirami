@@ -455,8 +455,15 @@ final class NoteWebView: NSView {
         let escaped = Self.jsonString(text)
         lastSetContent = text
         webView.evaluateJavaScript("window.chirami.setContent(\(escaped));") { [weak self] _, error in
+            guard let self else { return }
             if let error {
-                self?.logger.error("setContent failed: \(error.localizedDescription, privacy: .public)")
+                self.logger.error("setContent failed: \(error.localizedDescription, privacy: .public)")
+                return
+            }
+            // An edit sent by the editor just before it received `text` has won
+            // in the model. Show it again so the screen matches the file.
+            if let latest = self.lastSetContent, latest != text {
+                self.evalSetContent(latest)
             }
         }
     }
