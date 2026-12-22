@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { EditorState } from "@codemirror/state";
 import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
 import { ensureSyntaxTree } from "@codemirror/language";
-import { listLineAt, parsePastedList, subtreeEnd } from "./listContext";
+import { contentOffset, listLineAt, parsePastedList } from "./listContext";
 
 function state(doc: string): EditorState {
   const s = EditorState.create({ doc, extensions: [markdown({ base: markdownLanguage }), EditorState.tabSize.of(3)] });
@@ -41,10 +41,17 @@ describe("listLineAt", () => {
   });
 });
 
-describe("subtreeEnd", () => {
-  it("includes deeper lines and stops at the next sibling", () => {
-    const s = state("- a\n- b\n\t- b1\n\t\t- b11\n- c\n");
-    expect(subtreeEnd(s, 2)).toBe(4);
-    expect(subtreeEnd(s, 5)).toBe(5);
+describe("contentOffset", () => {
+  it("measures where the text of an item starts, with four-column tab stops", () => {
+    expect(contentOffset("", "- a")).toBe(2);
+    expect(contentOffset("\t", "10. a")).toBe(4);
+    expect(contentOffset("  ", "-   a")).toBe(4);
+    expect(contentOffset("", "-\ta")).toBe(4);
+  });
+
+  it("counts one space after the marker of an empty item or indented code", () => {
+    expect(contentOffset("", "- ")).toBe(2);
+    expect(contentOffset("", "-")).toBe(2);
+    expect(contentOffset("", "-       code")).toBe(2);
   });
 });

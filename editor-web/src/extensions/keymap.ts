@@ -9,9 +9,7 @@ import {
   cursorCjkWordRight,
   cursorLineUpIntoBlock,
   cursorSmartLineStart,
-  dedentListItem,
   exitEmptyQuote,
-  indentListItem,
   killLine,
   lineContentStart,
   moveListItemDown,
@@ -24,6 +22,7 @@ import {
   selectLineUpIntoBlock,
   selectSmartLineStart,
 } from "./editingCommands";
+import { dedentListItem, indentListItem } from "./listIndent";
 
 // Always dedent on empty list items instead of converting to a loose list.
 const continueMarkup = insertNewlineContinueMarkupCommand({ nonTightLists: false });

@@ -9,13 +9,15 @@
 // - only lists touched by the edit;
 // - not for external file updates, undo/redo, or IME composition;
 // - lists written with one repeated number ("1. 1. 1.") are left alone;
+// - after Tab / Shift-Tab, numbers that no longer continue a list restart at 1:
+//   only "1." can start a list right below a line of text;
 // - the first number is kept: if the user edited the first marker, its new
 //   value wins; otherwise the list keeps the start it had before the edit
 //   (deleting "1. a" turns "2. b / 3. c" into "1. b / 2. c").
 
-import { ensureSyntaxTree, syntaxTree } from "@codemirror/language";
 import { ChangeSpec, EditorState, Transaction, TransactionSpec } from "@codemirror/state";
 import type { SyntaxNode, Tree } from "@lezer/common";
+import { documentTree } from "./listContext";
 
 interface Marker {
   from: number;
@@ -47,8 +49,61 @@ function orderedListAt(tree: Tree, pos: number): SyntaxNode | null {
   return null;
 }
 
-function treeOf(state: EditorState): Tree {
-  return ensureSyntaxTree(state, state.doc.length, 100) ?? syntaxTree(state);
+/** Ordered lists that touch one of the ranges (positions in the tree's document). */
+function orderedListsAt(tree: Tree, ranges: readonly { from: number; to: number }[]): SyntaxNode[] {
+  const lists = new Map<number, SyntaxNode>();
+  for (const r of ranges) {
+    tree.iterate({
+      from: Math.max(0, r.from - 1),
+      to: Math.min(tree.length, r.to + 1),
+      enter: (n) => {
+        if (n.name === "OrderedList") lists.set(n.from, n.node);
+      },
+    });
+  }
+  return [...lists.values()];
+}
+
+/** End of the lists around `pos`, including lists that follow without anything in between. */
+function listBlockEnd(tree: Tree, pos: number): number {
+  let end = pos;
+  for (let n: SyntaxNode | null = tree.resolveInner(pos, 1); n; n = n.parent) {
+    let list: SyntaxNode | null = n;
+    for (; list?.name === "BulletList" || list?.name === "OrderedList"; list = list.nextSibling) end = Math.max(end, list.to);
+  }
+  return end;
+}
+
+/**
+ * New numbers for items that stopped being list items because the item above
+ * them moved to another level: "2. c" below "- b" is read as more text of b.
+ * Returns marker position (in tr.state.doc) to replacement.
+ */
+function restartedNumbers(tr: Transaction, oldTree: Tree, tree: Tree): Map<number, { to: number; insert: string }> {
+  const out = new Map<number, { to: number; insert: string }>();
+  let from = tr.startState.doc.length;
+  let to = 0;
+  tr.changes.iterChangedRanges((fromA, toA) => {
+    from = Math.min(from, fromA);
+    to = Math.max(to, toA);
+  });
+  for (const list of orderedListsAt(oldTree, [{ from, to: listBlockEnd(oldTree, to) }])) {
+    let number = 0;
+    for (const m of markersOf(tr.startState, list)) {
+      const markFrom = tr.changes.mapPos(m.from, 1);
+      const markTo = tr.changes.mapPos(m.to, -1);
+      const lineFrom = tr.startState.doc.lineAt(m.from).from;
+      if (tr.changes.touchesRange(lineFrom, m.to)) {
+        // This item moved itself; the ones below it start over.
+        number = 0;
+        continue;
+      }
+      if (number === 0 && tree.resolveInner(markFrom, 1).name === "ListMark") continue;
+      number++;
+      out.set(markFrom, { to: markTo, insert: `${number}${m.delimiter}` });
+    }
+  }
+  return out;
 }
 
 /** Renumbering changes for `tr` (positions in tr.state.doc), or null. */
@@ -64,25 +119,20 @@ export function renumberChanges(tr: Transaction): ChangeSpec[] | null {
   }
 
   const state = tr.state;
-  const tree = treeOf(state);
+  const tree = documentTree(state);
   const ranges: { from: number; to: number }[] = [];
   tr.changes.iterChangedRanges((_fromA, _toA, fromB, toB) => ranges.push({ from: fromB, to: toB }));
 
-  const lists = new Map<number, SyntaxNode>();
-  for (const r of ranges) {
-    tree.iterate({
-      from: Math.max(0, r.from - 1),
-      to: Math.min(state.doc.length, r.to + 1),
-      enter: (n) => {
-        if (n.name === "OrderedList") lists.set(n.from, n.node);
-      },
-    });
-  }
-  if (lists.size === 0) return null;
+  const oldTree = documentTree(tr.startState);
+  const restarted = tr.isUserEvent("input.indent") ? restartedNumbers(tr, oldTree, tree) : null;
+  const lists = orderedListsAt(tree, ranges);
+  if (lists.length === 0 && !restarted?.size) return null;
 
-  const oldTree = treeOf(tr.startState);
   const changes: ChangeSpec[] = [];
-  for (const list of lists.values()) {
+  restarted?.forEach(({ to, insert }, from) => {
+    if (state.sliceDoc(from, to) !== insert) changes.push({ from, to, insert });
+  });
+  for (const list of lists) {
     const marks = markersOf(state, list);
     if (marks.length < 2) continue;
     if (marks.every((m) => m.number === marks[0].number)) continue;
@@ -100,7 +150,7 @@ export function renumberChanges(tr: Transaction): ChangeSpec[] | null {
 
     marks.forEach((m, i) => {
       const expected = start + i;
-      if (m.number !== expected) {
+      if (m.number !== expected && !restarted?.has(m.from)) {
         changes.push({ from: m.from, to: m.to, insert: `${expected}${m.delimiter}` });
       }
     });

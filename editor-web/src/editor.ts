@@ -27,6 +27,7 @@ import {
 } from "./extensions/foldMarkdown";
 import { foldedRanges } from "@codemirror/language";
 import { smartPaste, plainPasteKeymap } from "./extensions/smartPaste";
+import { listIndentSteps } from "./extensions/listIndent";
 import { orderedListRenumber } from "./extensions/orderedListRenumber";
 import { closeSlashMenu, isSlashMenuOpen, slashCommandExtension } from "./extensions/slashCommand";
 import { foldGutterLineHover } from "./extensions/foldGutterHover";
@@ -228,6 +229,7 @@ export function createEditor(parent: HTMLElement, callbacks: EditorCallbacks): E
       slashCommandExtension,
       smartPaste,
       orderedListRenumber,
+      listIndentSteps,
       updateListener,
       scrollHandler,
       EditorView.contentAttributes.of({

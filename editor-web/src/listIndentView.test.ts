@@ -10,7 +10,7 @@ import { ensureSyntaxTree, indentUnit } from "@codemirror/language";
 import { EditorState } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { GFM } from "@lezer/markdown";
-import { dedentListItem, indentListItem } from "./extensions/editingCommands";
+import { dedentListItem, indentListItem } from "./extensions/listIndent";
 import { livePreview } from "./extensions/livePreview";
 import { orderedListRenumber } from "./extensions/orderedListRenumber";
 
