@@ -3,6 +3,7 @@ import { postToSwift, exposeApi } from "./bridge";
 import { applyCapabilities } from "./capabilities";
 import { debounce, setWindowActiveEffect } from "./extensions/utils";
 import { applyFoldingFromLines } from "./extensions/foldMarkdown";
+import { pasteTransaction } from "./extensions/smartPaste";
 import { Transaction } from "@codemirror/state";
 
 const container = document.getElementById("editor")!;
@@ -167,7 +168,7 @@ exposeApi({
     view.scrollDOM.scrollTop = offset;
   },
   insertText: (text) => {
-    view.dispatch(view.state.replaceSelection(text));
+    view.dispatch(pasteTransaction(view.state, text));
   },
   setNotePath: (path) => {
     window.__chiramiNotePath = path;

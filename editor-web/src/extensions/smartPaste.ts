@@ -1,8 +1,9 @@
 import { syntaxTree } from "@codemirror/language";
-import { EditorState } from "@codemirror/state";
+import { EditorState, TransactionSpec } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import type { SyntaxNode } from "@lezer/common";
 import { listPasteTransaction } from "./listPaste";
+import { isPreformattedHtml, isSingleImageHtml, normalizedHtml, TABBED_TEXT_ATTRIBUTE } from "./pasteHtml";
 import TurndownService from "turndown";
 import { gfm } from "turndown-plugin-gfm";
 import { postToSwift } from "../bridge";
@@ -34,6 +35,8 @@ turndown.addRule("listItem", {
     const body = content
       .replace(/^\n+/, "")
       .replace(/\n+$/, "")
+      // The same <p> would put an empty line above a nested list.
+      .replace(/^([^\n]+)\n\n(?=- |1\. )/, "$1\n")
       .replace(/\n/gm, "\n\t");
 
     const parent = node.parentNode as HTMLElement | null;
@@ -100,6 +103,21 @@ turndown.addRule("emojiImage", {
     return alt.length > 2 && alt.startsWith(":") && alt.endsWith(":") && !alt.includes(" ");
   },
   replacement: (_content, node) => (node as HTMLElement).getAttribute("alt") ?? "",
+});
+
+// A table row is a single line, and "|" would start another cell.
+turndown.addRule("tableCell", {
+  filter: ["th", "td"],
+  replacement: (content, node) => {
+    const text = content.trim().replace(/\s*\n\s*/g, "<br>").replace(/\\?\|/g, "\\|");
+    return (node.previousSibling ? " " : "| ") + text + " |";
+  },
+});
+
+// Tables that Markdown cannot express, already laid out by normalizedHtml().
+turndown.addRule("tabbedText", {
+  filter: (node) => node.hasAttribute(TABBED_TEXT_ATTRIBUTE),
+  replacement: (_content, node) => `\n\n${turndown.escape(node.textContent ?? "")}\n\n`,
 });
 
 const TEXT_BULLETS = ["• ", "◦ ", "▪ "];
@@ -171,7 +189,10 @@ turndown.escape = (text: string) => unescapeIntrawordUnderscores(escapeMarkdown(
 
 /** Converts pasted HTML into Chirami-flavored Markdown (tab-indented lists). */
 export function htmlToMarkdown(html: string): string {
-  return convertTextBullets(turndown.turndown(html));
+  const markdown = turndown.turndown(normalizedHtml(html));
+  // Browsers copy the spaces around bold text, links and code as non-breaking
+  // ones. They look the same, but searching and running a command then fail.
+  return convertTextBullets(markdown.replace(/\u00a0/g, " "));
 }
 
 function isUrl(text: string): boolean {
@@ -184,13 +205,28 @@ function isUrl(text: string): boolean {
   }
 }
 
+/** Inserts `text` at the selection as one paste: its own undo step, scrolled into view. */
+export function pasteTransaction(state: EditorState, text: string): TransactionSpec {
+  return { ...state.replaceSelection(text), scrollIntoView: true, userEvent: "input.paste" };
+}
+
+/** Spreadsheets put a picture next to the text; copying an image puts its address there. */
+function isImageOnly(html: string, plain: string): boolean {
+  return html ? isSingleImageHtml(html) : plain === "" || isUrl(plain);
+}
+
 export const smartPaste = EditorView.domEventHandlers({
   paste(event, view) {
     const data = event.clipboardData;
     if (!data) return false;
 
+    const { state } = view;
+    const html = data.getData("text/html");
+    const rawPlain = data.getData("text/plain");
+    const plainText = rawPlain.trim();
+
     // 1. Image (only when the host can persist pasted images)
-    const imageItem = hasCapability("pasteImage")
+    const imageItem = hasCapability("pasteImage") && isImageOnly(html, plainText)
       ? Array.from(data.items).find((it) => it.type.startsWith("image/"))
       : undefined;
     if (imageItem) {
@@ -207,22 +243,17 @@ export const smartPaste = EditorView.domEventHandlers({
       }
     }
 
-    const rawPlain = data.getData("text/plain");
-
     // Inside code, the text is literal: no link wrapping, no HTML conversion.
-    if (isInCode(view.state, view.state.selection.main.from)) {
+    if (isInCode(state, state.selection.main.from)) {
       return false;
     }
 
     // 2. URL (takes priority over HTML per spec)
-    const plainText = rawPlain.trim();
     if (isUrl(plainText)) {
       event.preventDefault();
-      const markdown = `[](${plainText})`;
-      const from = view.state.selection.main.from;
       view.dispatch({
-        ...view.state.replaceSelection(markdown),
-        selection: { anchor: from + 1, head: from + 1 },
+        ...pasteTransaction(state, `[](${plainText})`),
+        selection: { anchor: state.selection.main.from + 1 },
       });
       return true;
     }
@@ -230,22 +261,16 @@ export const smartPaste = EditorView.domEventHandlers({
     // 3. HTML. Code copied from an editor (VS Code, JetBrains) arrives as
     // `white-space: pre` HTML; converting it would escape `*`/`#`, split every
     // line into a paragraph and drop indentation, so use the plain text.
-    const html = data.getData("text/html");
-    const text = html && !isPreformattedHtml(html) ? htmlToMarkdown(html) : rawPlain;
+    const text = (html && !isPreformattedHtml(html) && htmlToMarkdown(html)) || rawPlain;
     if (!text) return false;
 
     // 4. Lists, and text with several lines pasted into a list item, are
     // re-indented to fit the item at the cursor.
-    const listInsert = listPasteTransaction(view.state, text);
-    if (listInsert) {
+    const transaction = listPasteTransaction(state, text)
+      ?? (text !== rawPlain ? pasteTransaction(state, text) : null);
+    if (transaction) {
       event.preventDefault();
-      view.dispatch(listInsert);
-      return true;
-    }
-
-    if (text !== rawPlain) {
-      event.preventDefault();
-      view.dispatch(view.state.replaceSelection(text));
+      view.dispatch(transaction);
       return true;
     }
 
@@ -267,30 +292,6 @@ function isInCode(state: EditorState, pos: number): boolean {
     }
   }
   return false;
-}
-
-/**
- * True when every visible piece of the HTML sits in preformatted text
- * (`<pre>` or `white-space: pre*`), as editors produce when copying code.
- */
-export function isPreformattedHtml(html: string): boolean {
-  if (typeof DOMParser === "undefined") return false;
-  const doc = new DOMParser().parseFromString(html, "text/html");
-  const walker = doc.createTreeWalker(doc.body, NodeFilter.SHOW_TEXT);
-  let sawText = false;
-  for (let n = walker.nextNode(); n; n = walker.nextNode()) {
-    if (!n.textContent?.trim()) continue;
-    sawText = true;
-    let pre = false;
-    for (let el = n.parentElement; el && el !== doc.body; el = el.parentElement) {
-      if (el.tagName === "PRE" || el.style.whiteSpace.startsWith("pre")) {
-        pre = true;
-        break;
-      }
-    }
-    if (!pre) return false;
-  }
-  return sawText;
 }
 
 // Cmd+Shift+V: force plain text paste via Swift (navigator.clipboard is blocked in WKWebView)
