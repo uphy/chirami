@@ -78,7 +78,7 @@ describe("paste review: HTML", () => {
 });
 
 describe("paste review: undo after an external change", () => {
-  it.fails("undoes a paste that replaced a selection without moving the old text", () => {
+  it("undoes a paste that replaced a selection without moving the old text", () => {
     let state = EditorState.create({ doc: "head\nold\ntail", selection: { anchor: 5, head: 8 }, extensions: [history()] });
     state = state.update(state.replaceSelection("new"), { userEvent: "input.paste" }).state;
     state = state.update(externalContentTransaction(state, "head\nnew\ntail\nadded")).state;
