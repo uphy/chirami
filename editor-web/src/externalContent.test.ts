@@ -63,6 +63,15 @@ describe("undo after an external change", () => {
     expect(undoAfterExternal("- a\n\t- b\n- c\n", { from: 4, to: 5 })).toBe("- a\n\t- b\n- c\n- added elsewhere\n");
   });
 
+  it("undoes a replaced selection without moving the old text", () => {
+    let state = EditorState.create({ doc: "head\nold\ntail", selection: { anchor: 5, head: 8 }, extensions: [history()] });
+    const dispatch = (tr: Transaction) => { state = tr.state; };
+    dispatch(state.update(state.replaceSelection("new"), { userEvent: "input.paste" }));
+    dispatch(state.update(externalContentTransaction(state, "head\nnew\ntail\nadded")));
+    undo({ state, dispatch });
+    expect(state.doc.toString()).toBe("head\nold\ntail\nadded");
+  });
+
   it("works between two places that changed, and on a single line", () => {
     let state = EditorState.create({ doc: "- a\n- b\n- c", extensions: [history()] });
     const dispatch = (tr: Transaction) => { state = tr.state; };

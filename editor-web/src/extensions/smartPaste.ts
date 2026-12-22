@@ -1,8 +1,8 @@
 import { syntaxTree } from "@codemirror/language";
-import { EditorState, TransactionSpec } from "@codemirror/state";
+import { EditorState } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import type { SyntaxNode } from "@lezer/common";
-import { listLineAt, parsePastedList } from "./listContext";
+import { listPasteTransaction } from "./listPaste";
 import TurndownService from "turndown";
 import { gfm } from "turndown-plugin-gfm";
 import { postToSwift } from "../bridge";
@@ -234,8 +234,9 @@ export const smartPaste = EditorView.domEventHandlers({
     const text = html && !isPreformattedHtml(html) ? htmlToMarkdown(html) : rawPlain;
     if (!text) return false;
 
-    // 4. Markdown lists are re-indented to fit the list item at the cursor.
-    const listInsert = listPasteTransaction(view, text);
+    // 4. Lists, and text with several lines pasted into a list item, are
+    // re-indented to fit the item at the cursor.
+    const listInsert = listPasteTransaction(view.state, text);
     if (listInsert) {
       event.preventDefault();
       view.dispatch(listInsert);
@@ -290,63 +291,6 @@ export function isPreformattedHtml(html: string): boolean {
     if (!pre) return false;
   }
   return sawText;
-}
-
-/**
- * Builds the transaction for pasting a pure Markdown list. Depths are rebuilt
- * with tabs (Chirami's indent unit) under the indentation of the list item at
- * the cursor:
- * - on an empty item (`- ` only) the item is replaced by the pasted list;
- * - at the end of a non-empty item the list goes on the following lines;
- * - on an empty non-list line the list is inserted at that line's indentation.
- * Returns null when the text is not a list or the cursor is elsewhere, so the
- * caller falls back to a plain insertion.
- */
-export function listPasteTransaction(view: EditorView, text: string): TransactionSpec | null {
-  const { state } = view;
-  const sel = state.selection.main;
-  if (!sel.empty) return null;
-  const pasted = parsePastedList(text);
-  if (!pasted) return null;
-
-  const line = state.doc.lineAt(sel.head);
-  const item = listLineAt(state, line);
-  const render = (indent: string) =>
-    pasted.map((p) => indent + "\t".repeat(p.depth) + p.text).join(state.lineBreak);
-
-  if (item) {
-    const contentEmpty = item.contentStart >= line.to;
-    if (contentEmpty) {
-      const insert = render(item.indent);
-      return {
-        changes: { from: line.from, to: line.to, insert },
-        selection: { anchor: line.from + insert.length },
-        scrollIntoView: true,
-        userEvent: "input.paste",
-      };
-    }
-    if (sel.head === line.to) {
-      const insert = state.lineBreak + render(item.indent);
-      return {
-        changes: { from: line.to, insert },
-        selection: { anchor: line.to + insert.length },
-        scrollIntoView: true,
-        userEvent: "input.paste",
-      };
-    }
-    return null;
-  }
-
-  if (line.text.trim() === "") {
-    const insert = render(line.text);
-    return {
-      changes: { from: line.from, to: line.to, insert },
-      selection: { anchor: line.from + insert.length },
-      scrollIntoView: true,
-      userEvent: "input.paste",
-    };
-  }
-  return null;
 }
 
 // Cmd+Shift+V: force plain text paste via Swift (navigator.clipboard is blocked in WKWebView)

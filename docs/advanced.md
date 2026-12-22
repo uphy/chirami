@@ -133,7 +133,8 @@ Additional rules:
 - Inside a code block, the clipboard is pasted as plain text (no link wrapping, no HTML conversion).
 - HTML copied from code editors (VS Code, JetBrains — preformatted `white-space: pre` content) is pasted as its plain text.
 - Google Docs, Slack and similar sources: the Google Docs bold wrapper is removed, bold/italic spans become `**`/`*`, `<br>` becomes a newline, emoji images become their `:shortcode:`, and `• ` bullet lines become list items.
-- A Markdown list pasted into an empty list item (or at the end of one) is re-indented under that item, with nesting expressed as tabs.
+- A Markdown list is pasted with one tab per level, whatever its own indentation is. Two spaces are enough to nest, also under a numbered item. Blank lines between items are dropped, except between different lists.
+- A Markdown list pasted into an empty list item (or at the end of one) goes to the level of that item, together with the paragraphs, code and quotes in it. Other text with several lines stays inside the item it is pasted into.
 
 ## Karabiner-Elements Integration
 

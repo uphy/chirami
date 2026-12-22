@@ -2,29 +2,13 @@ import { describe, expect, it } from "vitest";
 import { EditorState } from "@codemirror/state";
 import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
 import { ensureSyntaxTree } from "@codemirror/language";
-import { contentOffset, listLineAt, parsePastedList } from "./listContext";
+import { contentOffset, listLineAt } from "./listContext";
 
 function state(doc: string): EditorState {
   const s = EditorState.create({ doc, extensions: [markdown({ base: markdownLanguage }), EditorState.tabSize.of(3)] });
   ensureSyntaxTree(s, s.doc.length, 5000);
   return s;
 }
-
-describe("parsePastedList", () => {
-  it("returns depths for a pure list, normalizing space indentation", () => {
-    expect(parsePastedList("- x\n- y\n  - z\n    - w\n")).toEqual([
-      { depth: 0, text: "- x" },
-      { depth: 0, text: "- y" },
-      { depth: 1, text: "- z" },
-      { depth: 2, text: "- w" },
-    ]);
-  });
-
-  it("returns null when any line is not a list item", () => {
-    expect(parsePastedList("- x\nplain")).toBeNull();
-    expect(parsePastedList("just text")).toBeNull();
-  });
-});
 
 describe("listLineAt", () => {
   it("finds marker, indent and content start (after a task box)", () => {

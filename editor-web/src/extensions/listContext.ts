@@ -1,5 +1,4 @@
 import { ensureSyntaxTree, syntaxTree } from "@codemirror/language";
-import { markdownLanguage } from "@codemirror/lang-markdown";
 import { EditorState, Line } from "@codemirror/state";
 import type { SyntaxNode, Tree } from "@lezer/common";
 
@@ -125,41 +124,4 @@ export function contentOffset(indent: string, textFromMarker: string): number {
   // A blank item, or one that starts with indented code, counts one space.
   const single = rest.trim() === "" || content >= afterMarker + 5;
   return (single ? afterMarker + 1 : content) - start;
-}
-
-/** A pasted line of a pure Markdown list: nesting depth and text from the marker on. */
-export interface PastedListLine {
-  depth: number;
-  text: string;
-}
-
-/**
- * Parses `text` as Markdown and returns its lines with list depth when every
- * non-blank line starts a list item; otherwise null.
- */
-export function parsePastedList(text: string): PastedListLine[] | null {
-  const lines = text.replace(/\n+$/, "").split("\n");
-  if (lines.length === 0) return null;
-  const tree = markdownLanguage.parser.parse(text);
-  const out: PastedListLine[] = [];
-  let pos = 0;
-  for (const raw of lines) {
-    const lineStart = pos;
-    pos += raw.length + 1;
-    if (raw.trim() === "") continue;
-    const first = lineStart + (raw.length - raw.trimStart().length);
-    let node: SyntaxNode | null = tree.resolveInner(first, 1);
-    let mark: SyntaxNode | null = null;
-    for (; node; node = node.parent) {
-      if (node.name === "ListMark" && node.from === first) mark = node;
-      if (node.name === "ListItem") break;
-    }
-    if (!node || !mark) return null;
-    let depth = -1;
-    for (let p: SyntaxNode | null = node; p; p = p.parent) {
-      if (p.name === "ListItem") depth++;
-    }
-    out.push({ depth, text: raw.trimStart() });
-  }
-  return out.length > 0 ? out : null;
 }
