@@ -113,6 +113,15 @@ describe("Shift-Tab when parent and children are indented differently", () => {
   });
 });
 
+describe("Shift-Tab on a bullet inside a numbered list", () => {
+  // "2." cannot start a list right after a line of text, so the next number
+  // becomes a continuation of the moved item.
+  it("keeps the following number a list item", () => {
+    const h = new Harness("1. a\n\t- b\n2. c\n", "b").press(true);
+    expect(h.outline()).toEqual(["a:0", "b:0", "c:0"]);
+  });
+});
+
 describe("Tab with several items selected", () => {
   it("keeps the nesting inside the selection when markers differ in width", () => {
     const h = new Harness("- a\n- b\n  1. c\n     - d\n- e\n", "b", "d");
