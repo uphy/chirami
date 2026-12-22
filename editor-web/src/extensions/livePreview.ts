@@ -1,5 +1,5 @@
 import { foldedRanges, syntaxTree } from "@codemirror/language";
-import { Range } from "@codemirror/state";
+import { Range, type EditorState } from "@codemirror/state";
 import {
   Decoration,
   DecorationSet,
@@ -24,6 +24,17 @@ const PARENT_SPAN_MARKS = new Set([...INLINE_FORMAT_MARK_NODES, "CodeInfo"]);
 const LINK_MARK_NODES = INLINE_LINK_MARK_NODES;
 
 const HIDDEN_DECORATION = Decoration.replace({ inclusive: false });
+
+/**
+ * End of a hidden "#" or ">" mark together with the space after it. The parser
+ * leaves the space out of the mark. Left visible, it shifts the first line of
+ * the text to the right.
+ */
+function endWithSpace(state: EditorState, markEnd: number): number {
+  const after = state.sliceDoc(markEnd, markEnd + 1);
+  return after === " " || after === "\t" ? markEnd + 1 : markEnd;
+}
+
 const CLICKABLE_LINK = Decoration.mark({ class: "cm-clickable-link" });
 // Fixed-width box around an ordered list marker ("1. "). Width comes from
 // --list-gutter on the line, set alongside the cm-list-item decoration.
@@ -347,14 +358,7 @@ class LivePreviewPlugin {
             const hSpanFrom = headingParent?.from ?? node.from;
             const hSpanTo   = headingParent?.to   ?? node.to;
             if (cursorInSpan(cursorPos, hSpanFrom, hSpanTo)) return;
-            // Also hide the trailing space after "#" so the heading text aligns
-            // with the paragraph left edge. The Lezer Markdown parser stores
-            // HeaderMark as only the "#" characters (without the space), so the
-            // space would otherwise remain visible with the enlarged heading
-            // font-size, causing the text to appear shifted right.
-            const charAfter = view.state.sliceDoc(node.to, node.to + 1);
-            const end = (charAfter === " " || charAfter === "\t") ? node.to + 1 : node.to;
-            decorations.push(HIDDEN_DECORATION.range(node.from, end));
+            decorations.push(HIDDEN_DECORATION.range(node.from, endWithSpace(view.state, node.to)));
             return;
           }
 
@@ -521,7 +525,7 @@ class LivePreviewPlugin {
             const lineStart = view.state.doc.lineAt(node.from).from;
             if (calloutReplacedLineStarts.has(lineStart)) return;
             if (nodeContainsCursorLine(view, node.from, node.to, cursorLine)) return;
-            decorations.push(HIDDEN_DECORATION.range(node.from, node.to));
+            decorations.push(HIDDEN_DECORATION.range(node.from, endWithSpace(view.state, node.to)));
           }
         },
       });
