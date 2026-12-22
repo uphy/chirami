@@ -43,7 +43,7 @@ From lowest to highest:
 
 | Variable | Description |
 |---|---|
-| `--chirami-bg` | Note background color |
+| `--chirami-bg` | Note background color, also used for the title bar and the note list. Any CSS color works: `#272822`, `rgb(...)`, `hsl(...)`, `color-mix(...)`. Set the opacity with `transparency` in `config.yaml` |
 | `--chirami-text` | Primary text color |
 | `--chirami-accent` | Interactive / emphasis color |
 | `--chirami-muted` | Secondary text color |

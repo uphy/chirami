@@ -130,7 +130,7 @@ Chirami lives in the macOS menu bar. Click the icon to open the popover:
 
 > Set `show_menu_bar_icon: false` in config.yaml to hide the menu bar icon. In that case, use the global hotkey to toggle notes.
 
-- **Note list** — Each note is shown with its color indicator and title. Click to toggle visibility. A checkmark indicates the note is currently visible.
+- **Note list** — Each note is shown with its color and title. The color is the background of its window; a note with a custom theme shows the default color until its window has been opened once. Click to toggle visibility. A checkmark indicates the note is currently visible.
 - **Show All / Hide All** — Toggle all notes at once.
 - **Edit Config** — Open `~/.config/chirami/config.yaml` in your default editor.
 - **Quit Chirami** — Exit the application.

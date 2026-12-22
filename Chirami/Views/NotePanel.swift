@@ -52,13 +52,24 @@ class NotePanel: NSPanel {
     func applyConfiguredAppearance() {
         let appearance = configuredAppearance()
         self.appearance = appearance
-        fullWidthTitlebarView()?.appearance = appearance
-        customTitleLabel?.appearance = appearance
-        [prevButton, nextButton, todayButton, pinButton].forEach { $0?.appearance = appearance }
         contentView?.superview?.appearance = appearance
+        applyTitlebarAppearance()
         contentView?.needsDisplay = true
         invalidateShadow()
         displayIfNeeded()
+    }
+
+    override var backgroundColor: NSColor! {
+        didSet { applyTitlebarAppearance() }
+    }
+
+    /// Keeps the title and the buttons readable on the note's background: a custom theme
+    /// can be dark in light mode, and the other way round.
+    private func applyTitlebarAppearance() {
+        let appearance = ThemeColors.appearance(on: backgroundColor) ?? configuredAppearance()
+        fullWidthTitlebarView()?.appearance = appearance
+        customTitleLabel?.appearance = appearance
+        [prevButton, nextButton, todayButton, pinButton].forEach { $0?.appearance = appearance }
     }
 
     /// Hide the system title and add a custom centered label in the titlebar.

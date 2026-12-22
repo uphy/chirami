@@ -201,6 +201,14 @@ class NoteWindowController: NSWindowController, NSWindowDelegate, EditorContextP
             : NSColor(red: 255/255, green: 245/255, blue: 184/255, alpha: 1.0) // --chirami-bg light
     }
 
+    /// Background colour without transparency. Before the window is first shown, only the theme name is known.
+    var paperColor: NSColor {
+        guard let window, hasBecomeReadyOnce else {
+            return ThemeColors.builtInPaperColor(theme: note.theme, appearance: window?.effectiveAppearance)
+        }
+        return window.backgroundColor.withAlphaComponent(1)
+    }
+
     // MARK: - Visibility
 
     func showIfNeeded() {
