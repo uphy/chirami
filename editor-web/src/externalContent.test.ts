@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { history, undo } from "@codemirror/commands";
 import { EditorState, Transaction } from "@codemirror/state";
 import { externalContentTransaction } from "./externalContent";
 
@@ -44,5 +45,25 @@ describe("external content selection", () => {
     const tr = update("あいう\nかきく", "追加\r\nあいう\r\nかきく", 5);
     expect(tr.state.selection.main.head).toBe(8);
     expect(tr.state.doc.toString()).toBe("追加\nあいう\nかきく");
+  });
+});
+
+describe("undo after an external change", () => {
+  // Undo has to keep working on the text the external change did not touch.
+  function undoAfterExternal(before: string, edit: { from: number; to: number; insert?: string }): string {
+    let state = EditorState.create({ doc: before, extensions: [history()] });
+    const dispatch = (tr: Transaction) => { state = tr.state; };
+    dispatch(state.update({ changes: edit, userEvent: "input.indent" }));
+    dispatch(state.update(externalContentTransaction(state, state.doc.toString() + "- added elsewhere\n")));
+    undo({ state, dispatch });
+    return state.doc.toString();
+  }
+
+  it("restores a removed indentation in place", () => {
+    expect(undoAfterExternal("- a\n\t- b\n- c\n", { from: 4, to: 5 })).toBe("- a\n\t- b\n- c\n- added elsewhere\n");
+  });
+
+  it("removes an added indentation", () => {
+    expect(undoAfterExternal("- a\n- b\n- c\n", { from: 4, to: 4, insert: "\t" })).toBe("- a\n- b\n- c\n- added elsewhere\n");
   });
 });
