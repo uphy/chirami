@@ -72,9 +72,9 @@ class Harness {
     const out: string[] = [];
     for (let n = 1; n <= this.state.doc.lines; n++) {
       const line = this.state.doc.line(n);
-      if (line.text.trim() === "") continue;
+      if (/^[\s>]*$/.test(line.text)) continue;
       const name = /\S+$/.exec(line.text)?.[0];
-      const first = line.from + line.text.length - line.text.trimStart().length;
+      const first = line.from + /^[\s>]*/.exec(line.text)![0].length;
       let depth = 0;
       let isItem = false;
       for (let node = this.tree.resolveInner(first, 1); ; ) {
@@ -225,8 +225,27 @@ describe("Tab with several items selected", () => {
     expect(h.press().outline()).toEqual(["a:0", "b:1", "c:2", "d:3", "e:0"]);
   });
 
-  it("moves only the selected lines", () => {
-    expect(new Harness("- a\n- b\n- c\n\t- d\n", "b", "c").press().doc).toBe("- a\n\t- b\n\t- c\n\t- d\n");
+  it("takes along the items nested in the last selected one", () => {
+    expect(new Harness("- a\n- b\n- c\n\t- d\n\t\t- e\n- f\n", "b", "c").press().doc).toBe("- a\n\t- b\n\t- c\n\t\t- d\n\t\t\t- e\n- f\n");
+  });
+
+  it("does the same for one selected line as without a selection", () => {
+    const list = "- a\n- b\n\t- c\n\t  more\n- d\n";
+    expect(new Harness(list, "b", "b").press().doc).toBe(new Harness(list, "b").press().doc);
+  });
+
+  it("keeps the item below on its level when it is indented further than needed", () => {
+    const h = new Harness("- a\n- b\n  - c\n  - d\n    - e\n", "c", "c");
+    expect(h.press().doc).toBe("- a\n- b\n  - c\n  - d\n    - e\n");
+    expect(new Harness("- a\n  - b\n   - c\n    - d\n", "c", "c").press().outline()).toEqual(["a:0", "b:1", "c:2", "d:1"]);
+  });
+
+  it("goes back with Shift-Tab, and with undo", () => {
+    const list = "1. a\n2. b\n\t1. c\n\t\t- d\n3. e\n";
+    const h = new Harness(list, "b", "c").press();
+    expect(h.doc).toBe("1. a\n\t1. b\n\t\t1. c\n\t\t\t- d\n2. e\n");
+    expect(h.press(true).doc).toBe(list);
+    expect(new Harness(list, "b", "c").press().undo().doc).toBe(list);
   });
 
   it("stays when there is no item above the selection to nest it under", () => {
@@ -288,12 +307,61 @@ describe("Shift-Tab with several items selected", () => {
   });
 });
 
-describe("Tab on a list inside a blockquote", () => {
-  // Known gap: the whole line moves, quote mark included.
-  it.fails("nests the item inside the quote instead of indenting the quote mark", () => {
-    const h = new Harness("> - a\n> - b\n", "b").press();
-    expect(h.doc.split("\n")[1].startsWith(">")).toBe(true);
-    expect(h.outline().length).toBe(2);
+describe("Tab and Shift-Tab on a list inside a blockquote", () => {
+  it("nests the item inside the quote instead of indenting the quote mark", () => {
+    const h = new Harness("> - a\n> - b\n> - c\n", "b").press();
+    expect(h.doc).toBe("> - a\n> \t- b\n> - c\n");
+    expect(h.outline()).toEqual(["a:0", "b:1", "c:0"]);
+    expect(h.revisit().press(true).doc).toBe("> - a\n> - b\n> - c\n");
+  });
+
+  // The first tab behind "> " is only two columns wide, so the moved lines can need spaces next to it.
+  it("takes the nested items along by the same number of columns", () => {
+    const h = new Harness("> - a\n> - b\n> \t- c\n> \t\t- d\n> - e\n", "b").press();
+    expect(h.doc).toBe("> - a\n> \t- b\n> \t  - c\n> \t\t  - d\n> - e\n");
+    expect(h.outline()).toEqual(["a:0", "b:1", "c:2", "d:3", "e:0"]);
+    expect(h.revisit().press(true).outline()).toEqual(["a:0", "b:0", "c:1", "d:2", "e:0"]);
+  });
+
+  it("treats bullets next to numbers as one list", () => {
+    const h = new Harness("> - a\n>   1. b\n>   - c\n>     - d\n", "b").press(true);
+    expect(h.doc).toBe("> - a\n> 1. b\n>    - c\n>      - d\n");
+    expect(new Harness("> 1. a\n> - b\n", "b").press().outline()).toEqual(["a:0", "b:1"]);
+  });
+
+  it("indents far enough to nest: tab stops count from the start of the line", () => {
+    const h = new Harness("> 1. a\n> 2. b\n> 3. c\n", "b").press();
+    expect(h.outline()).toEqual(["a:0", "b:1", "c:0"]);
+    expect(h.doc).toBe("> 1. a\n> \t\t1. b\n> 2. c\n");
+  });
+
+  it("puts a space behind a quote mark that has none, which would swallow the tab", () => {
+    const h = new Harness(">- a\n>- b\n", "b").press();
+    expect(h.doc).toBe(">- a\n> \t- b\n");
+    expect(h.outline()).toEqual(["a:0", "b:1"]);
+  });
+
+  it("leaves the first item where it is", () => {
+    expect(new Harness("> - a\n> - b\n", "a").press().doc).toBe("> - a\n> - b\n");
+  });
+
+  it("works in nested quotes and in a quote inside a list item", () => {
+    expect(new Harness("> > - a\n> > - b\n", "b").press().doc).toBe("> > - a\n> > \t- b\n");
+    const h = new Harness("- a\n  > - b\n  > - c\n  >   more\n- d\n", "c").press();
+    expect(h.doc).toBe("- a\n  > - b\n  > \t- c\n  > \t  more\n- d\n");
+    expect(h.outline()).toEqual(["a:0", "b:1", "c:2", "more:text", "d:0"]);
+  });
+
+  it("moves several selected lines behind their quote marks", () => {
+    const quote = "> text\n>\n> - a\n> - b\n> - c\n>   - d\n";
+    const h = new Harness(quote, "b", "c").press();
+    expect(h.doc).toBe("> text\n>\n> - a\n>   - b\n>   - c\n>     - d\n");
+    expect(h.revisit().press(true).doc).toBe(quote);
+    expect(new Harness("> text\n> - a\n> - b\n", "text", "b").press().doc).toBe("> \ttext\n> - a\n> - b\n");
+  });
+
+  it("does not add a quote mark to a line that continues the item without one", () => {
+    expect(new Harness("> - a\n> - b\nmore\n", "b").press().doc).toBe("> - a\n> \t- b\nmore\n");
   });
 });
 
@@ -336,7 +404,29 @@ describe("random nested lists", () => {
     expect({ count: failures.length, first: failures.slice(0, 3) }).toEqual({ count: 0, first: [] });
   });
 
-  it("moves selected items out with everything nested in them, and nothing else", () => {
+  it("restores the list with Shift-Tab after Tab in a quote, and keeps every item", () => {
+    const failures: string[] = [];
+    for (const list of randomLists(150)) {
+      const doc = list.replace(/^(?=.)/gm, "> ");
+      const before = new Harness(doc, "i0").outline();
+      for (const entry of before) {
+        const name = entry.split(":")[0];
+        const h = new Harness(doc, name).press();
+        const lost = h.outline().filter((e) => e.endsWith(":text"));
+        if (lost.length > 0 || !h.doc.trimEnd().split("\n").every((line) => line.startsWith("> "))) failures.push(`${name} breaks ${JSON.stringify(doc)}`);
+        else if (h.doc !== doc && h.press(true).doc !== doc) failures.push(`${name} not restored in ${JSON.stringify(doc)}`);
+        else if (new Harness(doc, name).press().doc !== doc && new Harness(doc, name).press().revisit().press(true).outline().join() !== before.join()) {
+          failures.push(`${name} ends up on another level in ${JSON.stringify(doc)}`);
+        }
+      }
+    }
+    expect({ count: failures.length, first: failures.slice(0, 3) }).toEqual({ count: 0, first: [] });
+  });
+
+  it.each([
+    ["in", false],
+    ["out", true],
+  ])("moves selected items %s with everything nested in them, and nothing else", (_name, shift) => {
     const units = ["\t", "  ", "    "];
     const failures: string[] = [];
     let checked = 0;
@@ -346,20 +436,26 @@ describe("random nested lists", () => {
       const depths = before.map((entry) => Number(entry.split(":")[1]));
       for (let from = 0; from < depths.length; from++) {
         for (let to = from; to < depths.length; to++) {
+          const selected = (i: number) => i >= from && i <= to;
           const moves: boolean[] = [];
           const expected = depths.map((depth, i) => {
             let parent = i - 1;
             while (parent >= 0 && depths[parent] >= depth) parent--;
-            moves[i] = depth > 0 && ((i >= from && i <= to) || moves[parent]);
-            return `i${i}:${depth - (moves[i] ? 1 : 0)}`;
+            let above = i - 1;
+            while (above > parent && depths[above] > depth) above--;
+            // Out: not from the top level. In: under the item above, which stays if it is selected as well and has none.
+            const canMove = shift ? depth > 0 : above > parent && (!selected(above) || moves[above]);
+            const parentStays = !shift && selected(parent) && !moves[parent];
+            moves[i] = moves[parent] || (selected(i) && canMove && !parentStays);
+            return `i${i}:${depth + (moves[i] ? (shift ? -1 : 1) : 0)}`;
           });
-          const h = new Harness(doc, `i${from}`, `i${to}`).press(true);
+          const h = new Harness(doc, `i${from}`, `i${to}`).press(shift);
           const where = `i${from}..i${to} in ${JSON.stringify(doc)}`;
           checked++;
           if (h.outline().join(" ") !== expected.join(" ")) failures.push(`${where}: ${h.outline().join(" ")}`);
-          else if (h.doc !== doc && h.press().doc !== doc) failures.push(`${where}: not restored by Tab`);
-          else if (from === to && new Harness(doc, `i${from}`).press(true).doc !== new Harness(doc, `i${from}`, `i${to}`).press(true).doc) {
-            failures.push(`${where}: differs from Shift-Tab without a selection`);
+          else if (h.doc !== doc && h.press(!shift).doc !== doc) failures.push(`${where}: not restored by the opposite key`);
+          else if (from === to && new Harness(doc, `i${from}`).press(shift).doc !== new Harness(doc, `i${from}`, `i${to}`).press(shift).doc) {
+            failures.push(`${where}: differs from the key without a selection`);
           }
         }
       }

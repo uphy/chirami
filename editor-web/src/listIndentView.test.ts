@@ -6,13 +6,14 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { markdown } from "@codemirror/lang-markdown";
 import { yamlFrontmatter } from "@codemirror/lang-yaml";
-import { ensureSyntaxTree, indentUnit } from "@codemirror/language";
+import { indentUnit } from "@codemirror/language";
 import { EditorState } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { GFM } from "@lezer/markdown";
 import { dedentListItem, indentListItem } from "./extensions/listIndent";
 import { livePreview } from "./extensions/livePreview";
 import { orderedListRenumber } from "./extensions/orderedListRenumber";
+import { parsed } from "./extensions/testState";
 
 let view: EditorView | null = null;
 
@@ -24,7 +25,7 @@ afterEach(() => {
 /** Editor with the caret at the end of the line that contains `at`. */
 function open(doc: string, at: string): EditorView {
   const index = doc.indexOf(at);
-  const state = EditorState.create({
+  const state = parsed(EditorState.create({
     doc,
     selection: { anchor: doc.indexOf("\n", index) },
     extensions: [
@@ -34,8 +35,7 @@ function open(doc: string, at: string): EditorView {
       livePreview,
       orderedListRenumber,
     ],
-  });
-  ensureSyntaxTree(state, state.doc.length, 5000);
+  }));
   view = new EditorView({ state, parent: document.body });
   return view;
 }

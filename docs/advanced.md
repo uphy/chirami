@@ -131,14 +131,16 @@ Content types are detected in this priority order: URL → HTML → Plain text. 
 
 Additional rules:
 
-- Inside a code block, the clipboard is pasted as plain text (no link wrapping, no HTML conversion).
+- Inside a code block or inline code, the clipboard is pasted as plain text (no link wrapping, no HTML conversion). In a code block that belongs to a list item or a quote, every pasted line gets the indentation and the `>` of the block, so the block does not end early.
 - HTML copied from code editors (VS Code, JetBrains — preformatted `white-space: pre` content) is pasted as its plain text. Content with headings, lists, tables or links is converted even when it is marked as preformatted.
+- Markdown copied from a chat or a mail as text (`- a`, `**b**`) is pasted as that Markdown, without backslashes. Links and bold text in it are kept.
 - Google Docs, Slack and similar sources: the Google Docs bold wrapper is removed, bold/italic spans become `**`/`*`, `<br>` becomes a newline, emoji images become their `:shortcode:`, `• ` bullet lines become list items, and checklists become task items. Nested lists keep their nesting.
 - Tables without a header row use their first row as the header. Tables with merged cells are pasted as tab-separated text.
 - Code blocks become fenced code blocks, without the labels and buttons around them.
-- Non-breaking spaces become ordinary spaces.
-- A Markdown list is pasted with one tab per level, whatever its own indentation is. Two spaces are enough to nest, also under a numbered item. Blank lines between items are dropped, except between different lists.
-- A Markdown list pasted into an empty list item (or at the end of one) goes to the level of that item, together with the paragraphs, code and quotes in it. Other text with several lines stays inside the item it is pasted into.
+- Non-breaking spaces from HTML become ordinary spaces. In front of and behind the markers of a pasted list they do so in plain text too, and an ideographic space (`　`) in front of a marker counts as two spaces.
+- A Markdown list is pasted with one tab per level, whatever its own indentation is. Two spaces are enough to nest, also under a numbered item. Blank lines between items are dropped, except between different lists. When the list was copied from its first marker on, so that the indentation of the first line is missing, the level of that line is worked out from the lines below it.
+- A Markdown list pasted into an empty list item (or at the end of one) goes to the level of that item, together with the paragraphs, code and quotes in it. A numbered item right below pasted bullets starts over at 1, because Markdown would read it as more text of the last bullet. Other text with several lines stays inside the item it is pasted into.
+- In a quote, every pasted line gets the `>` of the quote, and lists follow the same rules as outside. Text copied from a quote does not get its `>` twice.
 
 ## Karabiner-Elements Integration
 

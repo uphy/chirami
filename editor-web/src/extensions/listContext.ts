@@ -6,7 +6,9 @@ import type { SyntaxNode, Tree } from "@lezer/common";
 export interface ListLine {
   line: Line;
   item: SyntaxNode;
-  /** Leading whitespace of the line (the item's indentation). */
+  /** Quote marks in front of the indentation (see `quotePrefix`); "" outside a blockquote. */
+  prefix: string;
+  /** Whitespace in front of the marker (the item's indentation). */
   indent: string;
   /** Marker text without trailing space, e.g. "-" or "3." */
   marker: string;
@@ -20,9 +22,52 @@ export function documentTree(state: EditorState): Tree {
   return ensureSyntaxTree(state, state.doc.length, 100) ?? syntaxTree(state);
 }
 
-/** Returns the list item whose first line is `line`, or null. */
-export function listLineAt(state: EditorState, line: Line, tree: Tree = syntaxTree(state)): ListLine | null {
-  const indentLen = line.text.length - line.text.trimStart().length;
+/** Whether the ">" at `pos` in `line` is the mark of a blockquote. */
+function isQuoteMark(tree: Tree, line: Line, pos: number): boolean {
+  const node = tree.resolveInner(pos, 1);
+  if (node.name === "QuoteMark") return true;
+  // The tree leaves out the marks of a line that underlines a heading, which an
+  // empty "- " below text reads as.
+  const underline = node.name.startsWith("SetextHeading") ? node.lastChild : null;
+  return underline !== null && underline.from > pos && underline.from <= line.to;
+}
+
+/**
+ * The text up to and including the quote marks `line` starts with, each with
+ * the one space or tab that belongs to it. Reads at most `depth` marks.
+ */
+export function quotePrefix(state: EditorState, line: Line, tree: Tree = syntaxTree(state), depth = Infinity): string {
+  let end = 0;
+  for (let n = 0; n < depth; n++) {
+    const mark = end + leadingWhitespace(line.text.slice(end)).length;
+    if (line.text[mark] !== ">" || !isQuoteMark(tree, line, line.from + mark)) break;
+    end = mark + 1;
+    if (line.text[end] === " " || line.text[end] === "\t") end++;
+  }
+  return line.text.slice(0, end);
+}
+
+/** How many quote marks a `quotePrefix` has. */
+export function quoteDepth(prefix: string): number {
+  return prefix.split(">").length - 1;
+}
+
+/** `prefix` as it has to be written in front of other text: whitespace right after ">" belongs to the mark. */
+export function openPrefix(prefix: string): string {
+  return prefix.endsWith(">") ? prefix + " " : prefix;
+}
+
+/**
+ * Returns the list item whose first line is `line`, or null. An item inside a
+ * blockquote is only found when `prefix`, its `quotePrefix`, is given.
+ */
+export function listLineAt(
+  state: EditorState,
+  line: Line,
+  tree: Tree = syntaxTree(state),
+  prefix = "",
+): ListLine | null {
+  const indentLen = prefix.length + leadingWhitespace(line.text.slice(prefix.length)).length;
   if (indentLen === line.length) return null;
   let node: SyntaxNode | null = tree.resolveInner(line.from + indentLen, 1);
   for (; node; node = node.parent) {
@@ -45,11 +90,17 @@ export function listLineAt(state: EditorState, line: Line, tree: Tree = syntaxTr
   return {
     line,
     item: node,
-    indent: line.text.slice(0, indentLen),
+    prefix,
+    indent: line.text.slice(prefix.length, indentLen),
     marker: state.sliceDoc(mark.from, mark.to),
     contentStart,
     ordered: node.parent?.name === "OrderedList",
   };
+}
+
+/** `listLineAt`, also for a line inside a blockquote. */
+export function quotedListLineAt(state: EditorState, line: Line, tree: Tree = syntaxTree(state)): ListLine | null {
+  return listLineAt(state, line, tree, quotePrefix(state, line, tree));
 }
 
 // Siblings and parents come from the syntax tree, not from indentation:
@@ -58,7 +109,7 @@ export function listLineAt(state: EditorState, line: Line, tree: Tree = syntaxTr
 // swapped it into the previous bullet list).
 
 function listLineOf(state: EditorState, node: SyntaxNode | null, tree?: Tree): ListLine | null {
-  return node?.name === "ListItem" ? listLineAt(state, state.doc.lineAt(node.from), tree) : null;
+  return node?.name === "ListItem" ? quotedListLineAt(state, state.doc.lineAt(node.from), tree) : null;
 }
 
 /** Previous / next item in the same list, or null at the list's edge. */
@@ -83,7 +134,10 @@ const LIST_NODES = new Set(["BulletList", "OrderedList"]);
 export function neighborItem(state: EditorState, item: ListLine, forward: boolean, tree?: Tree): ListLine | null {
   const sibling = siblingItem(state, item, forward, tree);
   if (sibling) return sibling;
-  const list = forward ? item.item.parent?.nextSibling : item.item.parent?.prevSibling;
+  const next = (node?: SyntaxNode | null) => (forward ? node?.nextSibling : node?.prevSibling) ?? null;
+  let list = next(item.item.parent);
+  // The marks of a blockquote stand between the lists in it.
+  while (list?.name === "QuoteMark") list = next(list);
   if (!list || !LIST_NODES.has(list.name)) return null;
   return listLineOf(state, forward ? list.firstChild : list.lastChild, tree);
 }
@@ -105,6 +159,12 @@ export function columnAfter(text: string, from = 0): number {
   let column = from;
   for (const ch of text) column += ch === "\t" ? TAB_STOP - (column % TAB_STOP) : 1;
   return column;
+}
+
+/** Columns that `indent` takes up behind `prefix`: tab stops count from the start of the line. */
+export function indentWidth(indent: string, prefix = ""): number {
+  const start = columnAfter(openPrefix(prefix));
+  return columnAfter(indent, start) - start;
 }
 
 export function leadingWhitespace(text: string): string {

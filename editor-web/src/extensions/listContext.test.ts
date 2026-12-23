@@ -1,13 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { EditorState } from "@codemirror/state";
 import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
-import { ensureSyntaxTree } from "@codemirror/language";
 import { contentOffset, listLineAt } from "./listContext";
+import { parsed } from "./testState";
 
 function state(doc: string): EditorState {
-  const s = EditorState.create({ doc, extensions: [markdown({ base: markdownLanguage }), EditorState.tabSize.of(3)] });
-  ensureSyntaxTree(s, s.doc.length, 5000);
-  return s;
+  return parsed(EditorState.create({ doc, extensions: [markdown({ base: markdownLanguage }), EditorState.tabSize.of(3)] }));
 }
 
 describe("listLineAt", () => {

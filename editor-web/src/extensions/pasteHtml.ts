@@ -230,6 +230,41 @@ export function normalizedHtml(html: string): HTMLElement {
   return body;
 }
 
+const STRUCTURE = "h1, h2, h3, h4, h5, h6, li, table, pre, blockquote, hr";
+const TEXT_FORMATTING = "b, strong, i, em, code, del, s, strike, img, input, [style*='bold'], [style*='font-weight:7'], [style*='font-weight: 7'], [style*='italic']";
+
+/** Whether HTML has more to it than lines of text: "structure", or only formatted text and links. */
+export function htmlFormatting(body: HTMLElement): "structure" | "text" | "none" {
+  if (body.querySelector(STRUCTURE)) return "structure";
+  const isDocsWrapper = (el: HTMLElement) => el.id.startsWith("docs-internal-guid");
+  if (all(body, TEXT_FORMATTING).some((el) => !isDocsWrapper(el))) return "text";
+  // Chats and mail turn an address into a link to itself; the text has all of that.
+  const address = (url: string | null) => (url ?? "").trim().replace(/^(?:https?:\/\/|mailto:)/, "").replace(/\/$/, "");
+  return all(body, "a[href]").some((a) => address(a.getAttribute("href")) !== address(a.textContent)) ? "text" : "none";
+}
+
+/**
+ * Chats and mail put every line in a `<div>`. Turndown takes each one for a
+ * paragraph; join the ones without an empty line between them.
+ */
+export function joinLineElements(body: HTMLElement): void {
+  let paragraph: HTMLElement | null = null;
+  for (const line of all(body, "div")) {
+    if (line.querySelector("div, p")) continue;
+    if (isBlank(line.textContent) && !line.querySelector("img")) {
+      paragraph = null;
+      line.remove();
+    } else if (paragraph && line.previousSibling === paragraph) {
+      paragraph.append(document.createElement("br"), ...Array.from(line.childNodes));
+      line.remove();
+    } else {
+      paragraph = document.createElement("p");
+      paragraph.append(...Array.from(line.childNodes));
+      line.replaceWith(paragraph);
+    }
+  }
+}
+
 /** Pages with code show each line as a table row: at most a number, and the line. */
 function isLineTable(table: HTMLTableElement): boolean {
   return Array.from(table.rows).every((row) =>

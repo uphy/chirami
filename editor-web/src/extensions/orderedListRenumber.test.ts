@@ -1,12 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { EditorState, TransactionSpec } from "@codemirror/state";
 import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
-import { ensureSyntaxTree } from "@codemirror/language";
 import { orderedListRenumber } from "./orderedListRenumber";
+import { parsed } from "./testState";
 
 function apply(doc: string, spec: (s: EditorState) => TransactionSpec): string {
-  const state = EditorState.create({ doc, extensions: [markdown({ base: markdownLanguage }), orderedListRenumber] });
-  ensureSyntaxTree(state, state.doc.length, 5000);
+  const state = parsed(EditorState.create({ doc, extensions: [markdown({ base: markdownLanguage }), orderedListRenumber] }));
   return state.update(spec(state)).state.doc.toString();
 }
 
