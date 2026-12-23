@@ -4,16 +4,17 @@ import { EditorState } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { expect, it } from "vitest";
 import { livePreview } from "./livePreview";
+import { parsed } from "./testState";
 
 /** Text of each line on screen, with the caret on the last line. */
 function shownLines(doc: string): string[] {
   const view = new EditorView({
     parent: document.body,
-    state: EditorState.create({
+    state: parsed(EditorState.create({
       doc,
       selection: { anchor: doc.length },
       extensions: [markdown({ base: markdownLanguage }), livePreview],
-    }),
+    })),
   });
   const lines = Array.from(view.contentDOM.querySelectorAll(".cm-line"), (line) => line.textContent ?? "");
   view.destroy();
