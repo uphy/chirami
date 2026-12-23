@@ -1,27 +1,35 @@
 // Tab / Shift-Tab on list items.
 //
-// - An item moves together with everything nested in it. With a selection, Tab
-//   moves only the selected lines. Shift-Tab also takes along what is nested in
-//   them: left behind, it would be too far right to be a list and turn into text.
+// - An item moves together with everything nested in it, also when only some of
+//   that is selected.
 // - An item only goes deeper when there is an item above it on the same level
 //   to nest it under. Otherwise Markdown would read the line as plain text.
 // - Every moved line is shifted by the same number of columns, so the structure
 //   inside survives lists that mix tabs and spaces.
+// - Inside a blockquote the indentation goes behind the quote marks.
 
-import { Annotation, ChangeSet, ChangeSpec, EditorSelection, EditorState, SelectionRange, StateField, TransactionSpec } from "@codemirror/state";
+import { Annotation, ChangeSet, ChangeSpec, EditorSelection, EditorState, Line, SelectionRange, StateField, TransactionSpec } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import type { SyntaxNode, Tree } from "@lezer/common";
 import {
-  columnAfter,
   contentOffset,
   documentTree,
+  indentWidth,
   lastChildItem,
   leadingWhitespace,
   ListLine,
-  listLineAt,
   neighborItem,
+  openPrefix,
   parentItem,
+  quoteDepth,
+  quotedListLineAt,
+  quotePrefix,
 } from "./listContext";
+
+/** Column of the item's marker, counted from where its blockquote's text or the line starts. */
+function columnOf(item: ListLine): number {
+  return indentWidth(item.indent, item.prefix);
+}
 
 /** Indentation of an item's child items: how many columns deeper, and written with what. */
 interface Nesting {
@@ -31,7 +39,7 @@ interface Nesting {
 
 function nestingOf(parent: ListLine, child: ListLine): Nesting {
   return {
-    step: columnAfter(child.indent) - columnAfter(parent.indent),
+    step: columnOf(child) - columnOf(parent),
     tabs: !child.indent.includes(" "),
   };
 }
@@ -45,7 +53,7 @@ function listNesting(state: EditorState, tree: Tree, item: ListLine): Nesting {
   const visit = (node: SyntaxNode) => {
     for (let child = node.firstChild; child && !found; child = child.nextSibling) {
       if (child.name === "ListItem") {
-        const nested = listLineAt(state, state.doc.lineAt(child.from), tree);
+        const nested = quotedListLineAt(state, state.doc.lineAt(child.from), tree);
         const outer = nested && parentItem(state, nested, tree);
         if (nested && outer) {
           found = nestingOf(outer, nested);
@@ -60,7 +68,8 @@ function listNesting(state: EditorState, tree: Tree, item: ListLine): Nesting {
 }
 
 function offsetOf(item: ListLine): number {
-  return contentOffset(item.indent, item.line.text.slice(item.indent.length));
+  const lead = item.prefix + item.indent;
+  return contentOffset(lead, item.line.text.slice(lead.length));
 }
 
 /** `offsetOf` once the marker is replaced. */
@@ -76,7 +85,7 @@ function childIndent(state: EditorState, tree: Tree, parent: ListLine, item: Lis
   const offset = offsetOf(parent);
   if (!tabs) return parent.indent + " ".repeat(Math.max(offset, Math.min(step, offset + 3)));
   let indent = parent.indent + "\t";
-  while (columnAfter(indent) < columnAfter(parent.indent) + offset) indent += "\t";
+  while (indentWidth(indent, parent.prefix) < columnOf(parent) + offset) indent += "\t";
   return indent;
 }
 
@@ -88,15 +97,17 @@ function markerAfter(item: ListLine, before: string | null): string {
   return `${Number.isNaN(number) ? 1 : number}${delimiter}`;
 }
 
-/** `ws` moved by `columns`, keeping its text where possible. */
-function shiftWhitespace(ws: string, oldIndent: string, newIndent: string, columns: number): string {
-  const target = Math.max(0, columnAfter(ws) + columns);
+/** `ws`, which follows `prefix`, moved by `columns`, keeping its text where possible. */
+function shiftWhitespace(prefix: string, ws: string, oldIndent: string, newIndent: string, columns: number): string {
+  const target = Math.max(0, indentWidth(ws, prefix) + columns);
   if (ws.startsWith(oldIndent)) {
     const moved = newIndent + ws.slice(oldIndent.length);
-    if (columnAfter(moved) === target) return moved;
+    if (indentWidth(moved, prefix) === target) return moved;
   }
   if (!(ws || newIndent).includes("\t")) return " ".repeat(target);
-  return "\t".repeat(Math.floor(target / 4)) + " ".repeat(target % 4);
+  let tabs = "";
+  while (indentWidth(tabs + "\t", prefix) <= target) tabs += "\t";
+  return tabs + " ".repeat(target - indentWidth(tabs, prefix));
 }
 
 /** Where an item goes. */
@@ -114,7 +125,12 @@ class ListMove {
   constructor(readonly state: EditorState, readonly tree: Tree) {}
 
   itemAt(lineNumber: number): ListLine | null {
-    return listLineAt(this.state, this.state.doc.line(lineNumber), this.tree);
+    return quotedListLineAt(this.state, this.state.doc.line(lineNumber), this.tree);
+  }
+
+  isBlank(lineNumber: number): boolean {
+    const line = this.state.doc.line(lineNumber);
+    return line.text.slice(quotePrefix(this.state, line, this.tree).length).trim() === "";
   }
 
   /** Last line of the item, including everything nested in it. */
@@ -125,31 +141,34 @@ class ListMove {
   /** Moves the lines `item.line.number`..`last` so that the item gets `indent` and `marker`. */
   move(item: ListLine, last: number, indent: string, marker: string): void {
     const first = item.line.number;
-    const columns = columnAfter(indent) - columnAfter(item.indent);
-    this.setIndent(first, indent);
+    const columns = indentWidth(indent, item.prefix) - columnOf(item);
+    this.setIndent(item.line, item.prefix, indent);
     if (marker !== item.marker) {
-      const from = item.line.from + item.indent.length;
+      const from = item.line.from + item.prefix.length + item.indent.length;
       this.changes.push({ from, to: from + item.marker.length, insert: marker });
     }
 
+    const lines = this.linesBehindPrefix(first + 1, last, item.prefix);
     // A wider marker ("9." to "10.") needs its children further right.
     const oldOffset = offsetOf(item);
     const newOffset = offsetAfterMove(item, marker);
     let extra = 0;
-    for (let n = first + 1; n <= last; n++) {
-      const text = this.state.doc.line(n).text;
-      const offset = columnAfter(leadingWhitespace(text)) - columnAfter(item.indent);
-      if (text.trim() !== "" && offset >= oldOffset) extra = Math.max(extra, newOffset - offset);
+    for (const { prefix, ws } of lines) {
+      const offset = indentWidth(ws, prefix) - columnOf(item);
+      if (offset >= oldOffset) extra = Math.max(extra, newOffset - offset);
     }
-    for (let n = first + 1; n <= last; n++) this.shift(n, item.indent, indent, columns + extra);
+    for (const { line, prefix, ws } of lines) {
+      this.setIndent(line, prefix, shiftWhitespace(prefix, ws, item.indent, indent, columns + extra));
+    }
   }
 
   /** Shifts a line that is not part of a list by one indent unit. */
   movePlainLine(lineNumber: number, deeper: boolean): void {
     const line = this.state.doc.line(lineNumber);
-    const ws = leadingWhitespace(line.text);
-    if (deeper) this.setIndent(lineNumber, "\t" + ws);
-    else this.setIndent(lineNumber, ws.slice(ws.startsWith("\t") ? 1 : Math.min(ws.length, this.state.tabSize)));
+    const prefix = quotePrefix(this.state, line, this.tree);
+    const ws = leadingWhitespace(line.text.slice(prefix.length));
+    if (deeper) this.setIndent(line, prefix, "\t" + ws);
+    else this.setIndent(line, prefix, ws.slice(ws.startsWith("\t") ? 1 : Math.min(ws.length, this.state.tabSize)));
   }
 
   /** After `item` moved out, keeps the items below it on the level they are on. */
@@ -163,18 +182,18 @@ class ListMove {
    * Realigns the ones that would land on another level than its children.
    */
   private keepFollowersNested(item: ListLine, target: Target): void {
-    const base = columnAfter(target.indent);
+    const base = indentWidth(target.indent, item.prefix);
     const min = offsetAfterMove(item, target.marker);
     let max = min + 3;
     // Where an item has to start to be a sibling of the one before it.
     let align = min;
     const child = lastChildItem(this.state, item, this.tree);
     if (child) {
-      align = Math.max(min, columnAfter(child.indent) - columnAfter(item.indent));
+      align = Math.max(min, columnOf(child) - columnOf(item));
       max = Math.min(max, align + offsetOf(child) - 1);
     }
     for (let next = this.neighbor(item); next; next = this.neighbor(next)) {
-      const offset = columnAfter(next.indent) - base;
+      const offset = columnOf(next) - base;
       if (offset < min || offset > max) {
         this.move(next, this.lastLine(next), target.indent + " ".repeat(align), next.marker);
       } else {
@@ -190,8 +209,8 @@ class ListMove {
    * text `offset` columns further right.
    */
   keepFollowersOutside(item: ListLine, indent: string, offset: number): void {
-    const inside = columnAfter(indent) + offset;
-    for (let next = this.neighbor(item); next && columnAfter(next.indent) >= inside; next = this.neighbor(next)) {
+    const inside = indentWidth(indent, item.prefix) + offset;
+    for (let next = this.neighbor(item); next && columnOf(next) >= inside; next = this.neighbor(next)) {
       this.move(next, this.lastLine(next), indent, next.marker);
     }
   }
@@ -200,17 +219,28 @@ class ListMove {
     return neighborItem(this.state, item, true, this.tree);
   }
 
-  private shift(lineNumber: number, oldIndent: string, newIndent: string, columns: number): void {
-    const text = this.state.doc.line(lineNumber).text;
-    if (text.trim() === "") return;
-    this.setIndent(lineNumber, shiftWhitespace(leadingWhitespace(text), oldIndent, newIndent, columns));
+  /**
+   * The lines that have text, split behind the quote marks they share with
+   * `prefix`. Lines that continue a quote without its marks are left out.
+   */
+  private linesBehindPrefix(first: number, last: number, prefix: string): { line: Line; prefix: string; ws: string }[] {
+    const depth = quoteDepth(prefix);
+    const out = [];
+    for (let n = first; n <= last; n++) {
+      const line = this.state.doc.line(n);
+      const own = depth > 0 ? quotePrefix(this.state, line, this.tree, depth) : "";
+      const text = line.text.slice(own.length);
+      if (text.trim() !== "" && quoteDepth(own) === depth) out.push({ line, prefix: own, ws: leadingWhitespace(text) });
+    }
+    return out;
   }
 
-  private setIndent(lineNumber: number, indent: string): void {
-    const line = this.state.doc.line(lineNumber);
-    const ws = leadingWhitespace(line.text);
+  private setIndent(line: Line, prefix: string, indent: string): void {
+    const ws = leadingWhitespace(line.text.slice(prefix.length));
     if (ws === indent) return;
-    this.changes.push({ from: line.from, to: line.from + ws.length, insert: indent });
+    const from = line.from + prefix.length;
+    const insert = indent === "" ? "" : openPrefix(prefix).slice(prefix.length) + indent;
+    this.changes.push({ from, to: from + ws.length, insert });
   }
 }
 
@@ -245,6 +275,13 @@ function selectedLineRange(state: EditorState, range: SelectionRange): [number, 
   return [first, last];
 }
 
+/** Keeps the items below `item`, the last one moved, on the level they are on. */
+function keepFollowers(move: ListMove, item: ListLine, target: Target, deeper: boolean): void {
+  if (!deeper) return move.keepFollowersOnLevel(item, target);
+  const parent = target.parent ?? item;
+  move.keepFollowersOutside(item, parent.indent, offsetOf(parent));
+}
+
 function moveItemAtCaret(state: EditorState, deeper: boolean): TransactionSpec | null | false {
   const head = state.selection.main.head;
   const move = new ListMove(state, documentTree(state));
@@ -254,12 +291,7 @@ function moveItemAtCaret(state: EditorState, deeper: boolean): TransactionSpec |
   // Shift-Tab at the top level falls through to the generic binding.
   if (!target) return deeper ? null : false;
   move.move(item, move.lastLine(item), target.indent, target.marker);
-  if (deeper) {
-    const parent = target.parent ?? item;
-    move.keepFollowersOutside(item, parent.indent, offsetOf(parent));
-  } else {
-    move.keepFollowersOnLevel(item, target);
-  }
+  keepFollowers(move, item, target, deeper);
 
   const changes = state.changes(move.changes);
   const keepAtContent = head < item.contentStart || item.contentStart >= item.line.to;
@@ -276,7 +308,7 @@ function moveSelectedLines(state: EditorState, deeper: boolean): TransactionSpec
   let lastMoved: { item: ListLine; target: Target } | null = null;
 
   for (let n = first; n <= last; n++) {
-    if (state.doc.line(n).text.trim() === "") continue;
+    if (move.isBlank(n)) continue;
     const item = move.itemAt(n);
     if (!item) {
       if (n > stayingUntil) move.movePlainLine(n, deeper);
@@ -285,7 +317,7 @@ function moveSelectedLines(state: EditorState, deeper: boolean): TransactionSpec
     const above = neighborItem(state, item, false, move.tree);
     const target = targetOf(move, item, deeper, (above && handled.get(above.line.number)) ?? null);
     handled.set(n, { target });
-    const end = deeper ? Math.min(move.lastLine(item), last) : move.lastLine(item);
+    const end = move.lastLine(item);
     if (target) {
       move.move(item, end, target.indent, target.marker);
       lastMoved = { item, target };
@@ -297,7 +329,7 @@ function moveSelectedLines(state: EditorState, deeper: boolean): TransactionSpec
       stayingUntil = end;
     }
   }
-  if (!deeper && lastMoved) move.keepFollowersOnLevel(lastMoved.item, lastMoved.target);
+  if (lastMoved) keepFollowers(move, lastMoved.item, lastMoved.target, deeper);
   if (move.changes.length === 0) return null;
 
   const changes = state.changes(move.changes);

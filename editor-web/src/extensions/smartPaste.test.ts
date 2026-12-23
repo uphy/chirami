@@ -1,7 +1,12 @@
 // @vitest-environment jsdom
+import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
+import { EditorState } from "@codemirror/state";
+import { EditorView } from "@codemirror/view";
 import { describe, expect, it } from "vitest";
 import { isPreformattedHtml, isSingleImageHtml } from "./pasteHtml";
-import { htmlToMarkdown } from "./smartPaste";
+import { isMarkdownText, normalizeListLines } from "./pasteText";
+import { clipboardToMarkdown, htmlToMarkdown, smartPaste } from "./smartPaste";
+import { parsed } from "./testState";
 
 describe("htmlToMarkdown", () => {
   it("indents nested bullets with tabs and uses '- ' markers", () => {
@@ -135,9 +140,89 @@ describe("htmlToMarkdown: nested lists", () => {
     expect(htmlToMarkdown(`<ul>${item(false, "a")}${item(true, "b")}</ul>`)).toBe("- [ ] a\n- [x] b");
   });
 
-  // Known gap: the brackets are escaped like any other text.
-  it.fails("keeps checkboxes that arrive as literal text", () => {
+  it("keeps checkboxes that arrive as literal text", () => {
     expect(htmlToMarkdown("<ul><li>[ ] a</li><li>[x] b</li></ul>")).toBe("- [ ] a\n- [x] b");
+    expect(htmlToMarkdown("<ul><li><p>[\u00a0] <b>a</b></p></li><li>[x](y)</li></ul>")).toBe("- [ ] **a**\n- \\[x\\](y)");
+  });
+});
+
+describe("clipboardToMarkdown: text that is Markdown already", () => {
+  const plain = "## Steps\n- a\n  - b\n- **c**";
+
+  it("takes the plain text when the HTML only has the same lines", () => {
+    const html = "<div>## Steps</div><div>- a</div><div>&nbsp; - b</div><div>- **c**</div>";
+    expect(clipboardToMarkdown(html, plain)).toBe(plain);
+    expect(clipboardToMarkdown(html, plain.replace("  - b", "\u00a0 - b"))).toBe(plain);
+    expect(clipboardToMarkdown('- <a href="https://example.com/">example.com</a><br>- b', "- example.com\n- b")).toBe("- example.com\n- b");
+  });
+
+  it("keeps links and formatted text of the HTML, without escaping the rest", () => {
+    const html = '<div>Hi</div><div><br></div><div>- see <a href="https://example.com/a">doc</a></div><div>&nbsp; - [ ] <b>b</b></div>';
+    expect(clipboardToMarkdown(html, "Hi\n\n- see doc\n  - [ ] b")).toBe("Hi\n\n- see [doc](https://example.com/a)\n  - [ ] **b**");
+  });
+
+  it("converts and escapes everything else as before", () => {
+    expect(clipboardToMarkdown("<h2>t</h2><p>- a</p>", "t\n- a")).toBe("## t\n\n\\- a");
+    expect(clipboardToMarkdown("<p>2 * 3 * 4</p>", "2 * 3 * 4")).toBe("2 \\* 3 \\* 4");
+    expect(clipboardToMarkdown("", "x")).toBe("x");
+  });
+
+  it("tells Markdown from other text", () => {
+    for (const text of ["# h", "x\n- a", "1. a", "```\nx\n```", "a **b**", "a `b`"]) expect(isMarkdownText(text)).toBe(true);
+    for (const text of ["x", "2 * 3 * 4", "a_b_c", "-5", "#tag", "[1]", "x\n---"]) expect(isMarkdownText(text)).toBe(false);
+  });
+});
+
+describe("normalizeListLines", () => {
+  it("writes ordinary spaces in front of and behind list markers", () => {
+    expect(normalizeListLines("- a\n\u00a0\u00a0- b\n \u00a0 \u00a0- c\n-\u00a0d")).toBe("- a\n  - b\n    - c\n- d");
+    expect(normalizeListLines("1. a\n\u3000- b\n\u3000\u3000- c")).toBe("1. a\n  - b\n    - c");
+    expect(normalizeListLines("-\u00a0[\u00a0]\u00a0a\n- [x]\u00a0b")).toBe("- [ ] a\n- [x] b");
+  });
+
+  it("turns text bullets into list items", () => {
+    expect(normalizeListLines("• a\n    ◦ b\n\u00a0\u00a0\u00a0\u00a0▪\tc")).toBe("- a\n    - b\n    - c");
+  });
+
+  it("does not touch other lines, or code", () => {
+    const text = "\u3000段落\n-  a\u00a0b\n•c\n```\n• x\n\u3000- y\n```\n\u3000段落";
+    expect(normalizeListLines(text)).toBe(text);
+  });
+});
+
+describe("the paste event", () => {
+  /** Pastes at the "|" in `doc` through the editor's own handlers. */
+  function paste(doc: string, plain: string, html = ""): string {
+    const anchor = doc.indexOf("|");
+    const extensions = [markdown({ base: markdownLanguage }), smartPaste];
+    const state = parsed(EditorState.create({ doc: doc.replace("|", ""), selection: { anchor }, extensions }));
+    const view = new EditorView({ state, parent: document.body });
+    const event = new Event("paste", { bubbles: true, cancelable: true });
+    const data = { "text/plain": plain, "text/html": html } as Record<string, string>;
+    Object.defineProperty(event, "clipboardData", { value: { getData: (type: string) => data[type] ?? "", items: [] } });
+    view.contentDOM.dispatchEvent(event);
+    view.destroy();
+    return view.state.doc.toString();
+  }
+
+  it("converts right behind inline code, but not inside it", () => {
+    expect(paste("`code`|", "https://example.com/page")).toBe("`code`[](https://example.com/page)");
+    expect(paste("`code`|", "b", "<b>b</b>")).toBe("`code`**b**");
+    expect(paste("`co|de`", "https://example.com/page")).toBe("`cohttps://example.com/pagede`");
+    expect(paste("```\n`code`|\n```", "b", "<b>b</b>")).toBe("```\n`code`b\n```");
+    expect(paste("```markdown\n`code`|\n```", "b", "<b>b</b>")).toBe("```markdown\n`code`b\n```");
+  });
+
+  it("reads lists with special spaces and text bullets", () => {
+    expect(paste("|", "- a\n\u00a0\u00a0- b\n\u00a0\u00a0\u00a0\u00a0- c")).toBe("- a\n\t- b\n\t\t- c");
+    expect(paste("|", "- a\n\u3000- b\n\u3000\u3000- c")).toBe("- a\n\t- b\n\t\t- c");
+    expect(paste("- p\n\t- |", "• a\n    ◦ b\n• c")).toBe("- p\n\t- a\n\t\t- b\n\t- c");
+    expect(paste("|", "Title\n• a")).toBe("Title\n- a");
+    expect(paste("x |", "• a")).toBe("x • a");
+  });
+
+  it("stays inside a code block in a list item", () => {
+    expect(paste("- p\n\t```sh\n\t|\n\t```\n- r", "if x\nfi", "<pre>if x\nfi</pre>")).toBe("- p\n\t```sh\n\tif x\n\tfi\n\t```\n- r");
   });
 });
 
