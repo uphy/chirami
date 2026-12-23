@@ -1,10 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { indentWithTab } from "@codemirror/commands";
+import { history, indentWithTab, undo } from "@codemirror/commands";
 import { markdown } from "@codemirror/lang-markdown";
 import { yamlFrontmatter } from "@codemirror/lang-yaml";
-import { ensureSyntaxTree, indentUnit, syntaxTree } from "@codemirror/language";
+import { ensureSyntaxTree, indentUnit } from "@codemirror/language";
 import { EditorState, TransactionSpec } from "@codemirror/state";
 import type { EditorView } from "@codemirror/view";
+import type { Tree } from "@lezer/common";
 import { GFM } from "@lezer/markdown";
 import { chiramiKeymap } from "./keymap";
 import { listIndentSteps } from "./listIndent";
@@ -14,6 +15,8 @@ import { orderedListRenumber } from "./orderedListRenumber";
 // commands only read `state` and call `dispatch`.
 class Harness {
   state: EditorState;
+  // Not `syntaxTree(state)`: that one can be unfinished on a busy machine.
+  private tree!: Tree;
 
   constructor(doc: string, from: string, to?: string) {
     const start = doc.indexOf(from);
@@ -22,6 +25,7 @@ class Harness {
       doc,
       selection: { anchor: to === undefined ? head : doc.lastIndexOf("\n", start) + 1, head },
       extensions: [
+        history(),
         indentUnit.of("\t"),
         EditorState.tabSize.of(3),
         yamlFrontmatter({ content: markdown({ extensions: [GFM] }) }),
@@ -43,6 +47,11 @@ class Harness {
       const command = shift ? binding.shift : binding.run;
       if (command?.(this as unknown as EditorView)) break;
     }
+    return this;
+  }
+
+  undo(): this {
+    undo(this as unknown as EditorView);
     return this;
   }
 
@@ -68,7 +77,7 @@ class Harness {
       const first = line.from + line.text.length - line.text.trimStart().length;
       let depth = 0;
       let isItem = false;
-      for (let node = syntaxTree(this.state).resolveInner(first, 1); ; ) {
+      for (let node = this.tree.resolveInner(first, 1); ; ) {
         if (node.name === "ListItem") {
           if (depth === 0) isItem = node.getChild("ListMark")?.from === first;
           depth++;
@@ -82,7 +91,9 @@ class Harness {
   }
 
   private parse(): void {
-    ensureSyntaxTree(this.state, this.state.doc.length, 5000);
+    const tree = ensureSyntaxTree(this.state, this.state.doc.length, 5000);
+    if (!tree) throw new Error("parsing took too long");
+    this.tree = tree;
   }
 }
 
@@ -232,6 +243,51 @@ describe("Tab with several items selected", () => {
   });
 });
 
+// Left where they are, the items nested in a selected one would be too far right
+// for a list and turn into text. They move with it, as they do without a selection.
+describe("Shift-Tab with several items selected", () => {
+  it("takes along the items nested in the last selected one", () => {
+    const h = new Harness("- a\n\t- b\n\t\t- c\n\t\t\t- d\n\t\t\t\t- e\n- f\n", "b", "c").press(true);
+    expect(h.doc).toBe("- a\n- b\n\t- c\n\t\t- d\n\t\t\t- e\n- f\n");
+  });
+
+  it("takes them along when the selection starts at a top-level item, which stays", () => {
+    const h = new Harness("- a\n\t- b\n\t\t- c\n", "a", "b").press(true);
+    expect(h.doc).toBe("- a\n- b\n\t- c\n");
+  });
+
+  it("takes them along when parent and children are indented differently", () => {
+    const h = new Harness("- a\n\t- b\n\t    - c\n", "a", "b").press(true);
+    expect(h.outline()).toEqual(["a:0", "b:0", "c:1"]);
+  });
+
+  it("takes along the text and code of the last selected item", () => {
+    const h = new Harness("- a\n\t- b\n\t- c\n\t  more\n\t  ```\n\t  code\n\t  ```\n- d\n", "b", "c").press(true);
+    expect(h.doc).toBe("- a\n- b\n- c\n  more\n  ```\n  code\n  ```\n- d\n");
+  });
+
+  it("does not change the lines of items that are not nested in a selected one", () => {
+    const h = new Harness("- a\n\t- b\n\t\t- c\n\t- d\n\t\t- e\n- f\n\t- g\n", "a", "b").press(true);
+    expect(h.doc).toBe("- a\n- b\n\t- c\n\t- d\n\t\t- e\n- f\n\t- g\n");
+  });
+
+  it("keeps the item below on its level when the moved one has a wider marker", () => {
+    const h = new Harness("- a\n  1. b\n  - c\n", "a", "b").press(true);
+    expect(h.doc).toBe("- a\n1. b\n   - c\n");
+  });
+
+  it("leaves a top-level item and everything below it alone when only that is selected", () => {
+    const doc = "- a\n- b\n\t- c\n\t\t- d\n";
+    expect(new Harness(doc, "a", "b").press(true).doc).toBe(doc);
+  });
+
+  it("goes back with Tab, and with undo", () => {
+    const doc = "1. a\n\t1. b\n\t\t- c\n\t\t\t- d\n\t2. e\n2. f\n";
+    expect(new Harness(doc, "b", "c").press(true).press().doc).toBe(doc);
+    expect(new Harness(doc, "b", "c").press(true).undo().doc).toBe(doc);
+  });
+});
+
 describe("Tab on a list inside a blockquote", () => {
   // Known gap: the whole line moves, quote mark included.
   it.fails("nests the item inside the quote instead of indenting the quote mark", () => {
@@ -243,19 +299,21 @@ describe("Tab on a list inside a blockquote", () => {
 
 describe("random nested lists", () => {
   // Deterministic generator, so a failure always shows the same list.
-  function randomLists(count: number): string[] {
+  function randomLists(count: number, units = ["\t", "  "], mixed = false): string[] {
     let seed = 20261223;
     const next = (n: number) => {
       seed = (Math.imul(seed, 1103515245) + 12345) >>> 0;
       return (seed >>> 8) % n;
     };
     return Array.from({ length: count }, () => {
-      const unit = ["\t", "  "][next(2)];
+      const unit = units[next(units.length)];
       const lines: string[] = [];
+      const indents = [""];
       let depth = 0;
       for (let i = 0, n = 3 + next(7); i < n; i++) {
         depth = i === 0 ? 0 : next(Math.min(depth + 1, 4) + 1);
-        lines.push(`${unit.repeat(depth)}- ${["", "[ ] "][next(2)]}i${i}`);
+        if (depth > 0) indents[depth] = indents[depth - 1] + (mixed ? units[next(units.length)] : unit);
+        lines.push(`${indents[depth]}- ${["", "[ ] "][next(2)]}i${i}`);
       }
       return lines.join("\n") + "\n";
     });
@@ -275,6 +333,38 @@ describe("random nested lists", () => {
       }
     }
     expect(checked).toBeGreaterThan(1000);
+    expect({ count: failures.length, first: failures.slice(0, 3) }).toEqual({ count: 0, first: [] });
+  });
+
+  it("moves selected items out with everything nested in them, and nothing else", () => {
+    const units = ["\t", "  ", "    "];
+    const failures: string[] = [];
+    let checked = 0;
+    for (const doc of [...randomLists(80, units), ...randomLists(80, units, true)]) {
+      const before = new Harness(doc, "i0").outline();
+      if (before.some((entry) => entry.endsWith(":text"))) continue;
+      const depths = before.map((entry) => Number(entry.split(":")[1]));
+      for (let from = 0; from < depths.length; from++) {
+        for (let to = from; to < depths.length; to++) {
+          const moves: boolean[] = [];
+          const expected = depths.map((depth, i) => {
+            let parent = i - 1;
+            while (parent >= 0 && depths[parent] >= depth) parent--;
+            moves[i] = depth > 0 && ((i >= from && i <= to) || moves[parent]);
+            return `i${i}:${depth - (moves[i] ? 1 : 0)}`;
+          });
+          const h = new Harness(doc, `i${from}`, `i${to}`).press(true);
+          const where = `i${from}..i${to} in ${JSON.stringify(doc)}`;
+          checked++;
+          if (h.outline().join(" ") !== expected.join(" ")) failures.push(`${where}: ${h.outline().join(" ")}`);
+          else if (h.doc !== doc && h.press().doc !== doc) failures.push(`${where}: not restored by Tab`);
+          else if (from === to && new Harness(doc, `i${from}`).press(true).doc !== new Harness(doc, `i${from}`, `i${to}`).press(true).doc) {
+            failures.push(`${where}: differs from Shift-Tab without a selection`);
+          }
+        }
+      }
+    }
+    expect(checked).toBeGreaterThan(1500);
     expect({ count: failures.length, first: failures.slice(0, 3) }).toEqual({ count: 0, first: [] });
   });
 });

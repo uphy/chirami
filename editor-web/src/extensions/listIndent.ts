@@ -1,7 +1,8 @@
 // Tab / Shift-Tab on list items.
 //
-// - An item moves together with everything nested in it. With a selection, only
-//   the selected lines move.
+// - An item moves together with everything nested in it. With a selection, Tab
+//   moves only the selected lines. Shift-Tab also takes along what is nested in
+//   them: left behind, it would be too far right to be a list and turn into text.
 // - An item only goes deeper when there is an item above it on the same level
 //   to nest it under. Otherwise Markdown would read the line as plain text.
 // - Every moved line is shifted by the same number of columns, so the structure
@@ -151,11 +152,17 @@ class ListMove {
     else this.setIndent(lineNumber, ws.slice(ws.startsWith("\t") ? 1 : Math.min(ws.length, this.state.tabSize)));
   }
 
+  /** After `item` moved out, keeps the items below it on the level they are on. */
+  keepFollowersOnLevel(item: ListLine, target: Target): void {
+    this.keepFollowersNested(item, target);
+    if (target.parent) this.keepFollowersOutside(target.parent, target.indent, offsetAfterMove(item, target.marker));
+  }
+
   /**
    * After `item` moved out, the items that followed it are nested in it.
    * Realigns the ones that would land on another level than its children.
    */
-  keepFollowersNested(item: ListLine, target: Target): void {
+  private keepFollowersNested(item: ListLine, target: Target): void {
     const base = columnAfter(target.indent);
     const min = offsetAfterMove(item, target.marker);
     let max = min + 3;
@@ -251,8 +258,7 @@ function moveItemAtCaret(state: EditorState, deeper: boolean): TransactionSpec |
     const parent = target.parent ?? item;
     move.keepFollowersOutside(item, parent.indent, offsetOf(parent));
   } else {
-    move.keepFollowersNested(item, target);
-    if (target.parent) move.keepFollowersOutside(target.parent, target.indent, offsetAfterMove(item, target.marker));
+    move.keepFollowersOnLevel(item, target);
   }
 
   const changes = state.changes(move.changes);
@@ -267,6 +273,7 @@ function moveSelectedLines(state: EditorState, deeper: boolean): TransactionSpec
   // Items already handled, by line number, so that their siblings follow them.
   const handled = new Map<number, { target: Target | null }>();
   let stayingUntil = 0;
+  let lastMoved: { item: ListLine; target: Target } | null = null;
 
   for (let n = first; n <= last; n++) {
     if (state.doc.line(n).text.trim() === "") continue;
@@ -278,9 +285,10 @@ function moveSelectedLines(state: EditorState, deeper: boolean): TransactionSpec
     const above = neighborItem(state, item, false, move.tree);
     const target = targetOf(move, item, deeper, (above && handled.get(above.line.number)) ?? null);
     handled.set(n, { target });
-    const end = Math.min(move.lastLine(item), last);
+    const end = deeper ? Math.min(move.lastLine(item), last) : move.lastLine(item);
     if (target) {
       move.move(item, end, target.indent, target.marker);
+      lastMoved = { item, target };
       n = end;
     } else if (deeper) {
       n = end;
@@ -289,6 +297,7 @@ function moveSelectedLines(state: EditorState, deeper: boolean): TransactionSpec
       stayingUntil = end;
     }
   }
+  if (!deeper && lastMoved) move.keepFollowersOnLevel(lastMoved.item, lastMoved.target);
   if (move.changes.length === 0) return null;
 
   const changes = state.changes(move.changes);
