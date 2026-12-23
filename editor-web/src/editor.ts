@@ -26,6 +26,7 @@ import {
   applyFoldingFromLines,
 } from "./extensions/foldMarkdown";
 import { foldedRanges } from "@codemirror/language";
+import { createSearchPanel, searchPanelKeymap } from "./extensions/searchPanel";
 import { smartPaste, plainPasteKeymap } from "./extensions/smartPaste";
 import { listIndentSteps } from "./extensions/listIndent";
 import { orderedListRenumber } from "./extensions/orderedListRenumber";
@@ -144,9 +145,11 @@ export function createEditor(parent: HTMLElement, callbacks: EditorCallbacks): E
     doc: "",
     extensions: [
       history(),
-      search(),
-      // Japanese labels for the CodeMirror search/replace panel. Keys match the
-      // phrase strings the search extension passes to `state.phrase(...)`.
+      search({ createPanel: createSearchPanel }),
+      searchPanelKeymap,
+      // Japanese labels for the search/replace panel. Keys match the phrase
+      // strings that searchPanel.ts and the search extension pass to
+      // `state.phrase(...)`.
       EditorState.phrases.of({
         Find: "検索",
         Replace: "置換",
@@ -159,6 +162,8 @@ export function createEditor(parent: HTMLElement, callbacks: EditorCallbacks): E
         replace: "置換",
         "replace all": "すべて置換",
         close: "閉じる",
+        "Search options": "検索の条件",
+        "Replace and search options": "置換と検索の条件",
       }),
       indentUnit.of("\t"),
       EditorState.tabSize.of(3),

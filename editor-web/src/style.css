@@ -166,28 +166,59 @@ body ::selection {
   opacity: 0.85;
 }
 
-/* Obsidian callout */
+/* Obsidian callout. The box starts and ends where body text does (6px and 2px are
+   the padding of an ordinary line). It is drawn via ::after, like the code block
+   below: as a plain box per line it leaves no hairlines between the lines. */
 .cm-editor .cm-line.cm-callout {
-  border-left: 3px solid var(--callout-color, var(--chirami-accent));
-  padding-left: 8px;
-  background: var(--callout-bg, color-mix(in srgb, var(--chirami-surface) 84%, transparent));
+  --line-start: 18px;
+  position: relative;
+  isolation: isolate;
+  padding: 0 14px 0 var(--line-start);
 }
 
-.cm-editor .cm-line.cm-callout-header {
-  padding-top: 6px;
+.cm-line.cm-callout::after {
+  content: '';
+  position: absolute;
+  inset: 0 2px 0 6px;
+  background-color: color-mix(in srgb, var(--callout-color, var(--chirami-accent)) 13%, transparent);
+  z-index: -2; /* below the box of a code block in the callout */
+}
+
+.cm-editor .cm-line.cm-callout.cm-callout-header {
+  padding-top: 8px;
   padding-bottom: 4px;
 }
 
-.cm-editor .cm-line.cm-callout-last {
-  padding-bottom: 6px;
+.cm-editor .cm-line.cm-callout.cm-callout-last {
+  padding-bottom: 8px;
 }
 
+.cm-line.cm-callout-header::after {
+  border-radius: 8px 8px 0 0;
+}
+
+.cm-line.cm-callout-last::after {
+  border-radius: 0 0 8px 8px;
+}
+
+.cm-line.cm-callout-header.cm-callout-last::after {
+  border-radius: 8px;
+}
+
+/* The colours below are too light for text on light paper (and some too dark for
+   text on dark paper), so the title is mixed with the text colour. */
 .cm-callout-title {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  color: var(--callout-color, var(--chirami-accent));
-  font-weight: bold;
+  color: color-mix(in srgb, var(--callout-color, var(--chirami-accent)) 34%, var(--chirami-text));
+  font-weight: 600;
+}
+
+@media (prefers-color-scheme: dark) {
+  .cm-callout-title {
+    color: color-mix(in srgb, var(--callout-color, var(--chirami-accent)) 50%, var(--chirami-text));
+  }
 }
 
 .cm-callout-icon {
@@ -196,16 +227,16 @@ body ::selection {
   -webkit-text-stroke: 0.4px currentColor;
 }
 
-.cm-callout-note     { --callout-color: #448aff; --callout-bg: rgba(68, 138, 255, 0.08); }
-.cm-callout-abstract { --callout-color: #00b0ff; --callout-bg: rgba(0, 176, 255, 0.08); }
-.cm-callout-tip      { --callout-color: #00bcd4; --callout-bg: rgba(0, 188, 212, 0.08); }
-.cm-callout-success  { --callout-color: #00c853; --callout-bg: rgba(0, 200, 83, 0.08); }
-.cm-callout-question { --callout-color: #64dd17; --callout-bg: rgba(100, 221, 23, 0.08); }
-.cm-callout-warning  { --callout-color: #ff9100; --callout-bg: rgba(255, 145, 0, 0.08); }
-.cm-callout-failure  { --callout-color: #ff5252; --callout-bg: rgba(255, 82, 82, 0.08); }
-.cm-callout-danger   { --callout-color: #ff1744; --callout-bg: rgba(255, 23, 68, 0.08); }
-.cm-callout-example  { --callout-color: #7c4dff; --callout-bg: rgba(124, 77, 255, 0.08); }
-.cm-callout-quote    { --callout-color: #9e9e9e; --callout-bg: rgba(158, 158, 158, 0.08); }
+.cm-callout-note     { --callout-color: #448aff; }
+.cm-callout-abstract { --callout-color: #00b0ff; }
+.cm-callout-tip      { --callout-color: #00bcd4; }
+.cm-callout-success  { --callout-color: #00c853; }
+.cm-callout-question { --callout-color: #64dd17; }
+.cm-callout-warning  { --callout-color: #ff9100; }
+.cm-callout-failure  { --callout-color: #ff5252; }
+.cm-callout-danger   { --callout-color: #ff1744; }
+.cm-callout-example  { --callout-color: #7c4dff; }
+.cm-callout-quote    { --callout-color: #9e9e9e; }
 
 /* Code block comment dimming */
 .cm-editor .tok-comment { opacity: 0.7; }
@@ -214,24 +245,33 @@ body ::selection {
 .cm-editor .tok-list { color: var(--chirami-accent); }
 
 
-/* Bullet widget: static styles. width is set inline per nesting level. */
-.cm-bullet-widget {
+/* Marker of a bullet or task item. As wide as the gutter of its line, so that the
+   text of all items starts at the same place and wrapped lines align with it. */
+.cm-bullet-widget,
+.cm-checkbox-gutter {
   display: inline-block;
+  width: var(--list-gutter);
   text-indent: 0;
-  color: var(--chirami-text);
-  opacity: 0.5;
   line-height: inherit;
   user-select: none;
 }
 
-/* Checkbox gutter wrapper: same principle as BulletWidget — inline-block with
-   a fixed em width so the widget occupies exactly the gutter, aligning wrapped
-   lines with text. Width is set inline per nesting level. */
-.cm-checkbox-gutter {
-  display: inline-block;
-  text-indent: 0;
-  line-height: inherit;
-  user-select: none;
+/* The "•" of the font is small and differs between fonts, so a dot is drawn over
+   it, centred below the 16px checkboxes. */
+.cm-bullet-widget {
+  position: relative;
+  color: transparent;
+}
+
+.cm-bullet-widget::before {
+  content: '';
+  position: absolute;
+  left: calc(8px - 0.18em);
+  top: calc(50% - 0.18em);
+  width: 0.36em;
+  height: 0.36em;
+  border-radius: 50%;
+  background-color: color-mix(in srgb, var(--chirami-text) 62%, transparent);
 }
 
 /* List items: BulletWidget provides the bullet gutter.
@@ -239,10 +279,11 @@ body ::selection {
    text-indent: -gutter pulls the first visual line left by the gutter width,
    so the widget lands at (totalIndent - gutterWidth) from the border edge,
    creating the correct visual indentation per nesting level.
-   The extra 6px matches CodeMirror's default .cm-line padding-left (0 2px 0 6px)
-   which is overridden by setting padding-left here, so we restore it explicitly. */
+   --line-start is where the text of an ordinary line starts. The 6px match
+   CodeMirror's default .cm-line padding-left (0 2px 0 6px), which is overridden
+   by setting padding-left here, so we restore it explicitly. */
 .cm-editor .cm-line.cm-list-item {
-  padding-left: calc(var(--list-indent) + 6px);
+  padding-left: calc(var(--list-indent) + var(--line-start, 6px));
   text-indent: calc(-1 * var(--list-gutter));
   /* Same line-height as body text (.cm-scroller) so wrapped list lines keep the
      document's vertical rhythm; the padding provides the item separation. */
@@ -259,25 +300,35 @@ body ::selection {
   display: inline-block;
   width: var(--list-gutter);
   text-indent: 0;
-  /* Number colour comes from .tok-list; dim it like the bullet widget so the
-     markers do not compete with the item text. */
-  opacity: 0.65;
+  /* Number colour comes from .tok-list; dim it a little so the markers do not
+     compete with the item text. */
+  opacity: 0.85;
   line-height: inherit;
 }
 
 
-/* Code block: background drawn via ::before to allow left/right margins */
-.cm-code-block-line {
+/* Code block: background drawn via ::before, from --box-start to --box-end, so
+   that the box starts and ends where body text does */
+.cm-editor .cm-line.cm-code-block-line {
+  --box-start: 6px;
+  --box-end: 2px;
   position: relative;
   isolation: isolate; /* creates stacking context so z-index:-1 stays within the line */
-  padding-left: 10px !important;
-  font-family: ui-monospace, "SF Mono", Menlo, monospace !important;
+  padding-left: calc(var(--box-start) + 12px);
+  padding-right: calc(var(--box-end) + 12px);
+  font-family: ui-monospace, "SF Mono", Menlo, monospace;
+  font-size: 0.93em;
+}
+
+.cm-editor .cm-line.cm-code-block-line.cm-callout {
+  --box-start: 18px;
+  --box-end: 14px;
 }
 
 .cm-code-block-line::before {
   content: '';
   position: absolute;
-  inset: 0;
+  inset: 0 var(--box-end) 0 var(--box-start);
   background-color: var(--chirami-code-bg);
   z-index: -1;
 }
@@ -287,7 +338,7 @@ body ::selection {
 }
 
 .cm-code-block-first::before {
-  border-radius: 6px 6px 0 0;
+  border-radius: 8px 8px 0 0;
 }
 
 .cm-editor .cm-line.cm-code-block-last {
@@ -295,43 +346,35 @@ body ::selection {
 }
 
 .cm-code-block-last::before {
-  border-radius: 0 0 6px 6px;
+  border-radius: 0 0 8px 8px;
 }
 
 .cm-code-block-first.cm-code-block-last::before {
-  border-radius: 6px;
+  border-radius: 8px;
 }
 
-/* Syntax highlighting — VS Code Light+ inspired, scoped to code blocks */
-.cm-code-block-line .tok-keyword   { color: #0070c1; }
-.cm-code-block-line .tok-string    { color: #a31515; }
-.cm-code-block-line .tok-string2   { color: #811f3f; }
-.cm-code-block-line .tok-number    { color: #098658; }
-.cm-code-block-line .tok-comment   { color: #008000; opacity: 1; } /* override global dimming — code comments use explicit color */
-.cm-code-block-line .tok-typeName  { color: #267f99; }
-.cm-code-block-line .tok-className { color: #267f99; }
-.cm-code-block-line .tok-propertyName { color: #795e26; }
+/* A line with nothing but a hidden ``` is the padding of the block, not an empty row. */
+.cm-editor .cm-line.cm-code-block-line.cm-code-fence-hidden {
+  padding-top: 0;
+  padding-bottom: 0;
+  font-size: 1px;
+  line-height: 10px; /* not `height`: the arrow keys skip a line without a line box */
+}
+
+/* Syntax highlighting, scoped to code blocks. The colours are part of the theme
+   (chirami-default.css), because they have to stay readable on its paper. */
+.cm-code-block-line .tok-keyword   { color: var(--chirami-syntax-keyword); }
+.cm-code-block-line .tok-string    { color: var(--chirami-syntax-string); }
+.cm-code-block-line .tok-string2   { color: var(--chirami-syntax-string2); }
+.cm-code-block-line .tok-number    { color: var(--chirami-syntax-number); }
+.cm-code-block-line .tok-comment   { color: var(--chirami-syntax-comment); opacity: 1; } /* override global dimming — code comments use explicit color */
+.cm-code-block-line .tok-typeName,
+.cm-code-block-line .tok-className { color: var(--chirami-syntax-type); }
+.cm-code-block-line .tok-propertyName,
+.cm-code-block-line .tok-meta      { color: var(--chirami-syntax-property); }
 .cm-code-block-line .tok-atom,
-.cm-code-block-line .tok-bool      { color: #0000ff; }
-.cm-code-block-line .tok-meta      { color: #795e26; }
-.cm-code-block-line .tok-invalid   { color: #cd3131; }
-
-/* Dark mode — VS Code Dark+ equivalents. The Light+ palette above is built from
-   dark, heavily saturated colours that sink into a dark code block background. */
-@media (prefers-color-scheme: dark) {
-  .cm-code-block-line .tok-keyword   { color: #569cd6; }
-  .cm-code-block-line .tok-string    { color: #ce9178; }
-  .cm-code-block-line .tok-string2   { color: #d16969; }
-  .cm-code-block-line .tok-number    { color: #b5cea8; }
-  .cm-code-block-line .tok-comment   { color: #6a9955; }
-  .cm-code-block-line .tok-typeName  { color: #4ec9b0; }
-  .cm-code-block-line .tok-className { color: #4ec9b0; }
-  .cm-code-block-line .tok-propertyName { color: #dcdcaa; }
-  .cm-code-block-line .tok-atom,
-  .cm-code-block-line .tok-bool      { color: #569cd6; }
-  .cm-code-block-line .tok-meta      { color: #dcdcaa; }
-  .cm-code-block-line .tok-invalid   { color: #f44747; }
-}
+.cm-code-block-line .tok-bool      { color: var(--chirami-syntax-atom); }
+.cm-code-block-line .tok-invalid   { color: var(--chirami-syntax-invalid); }
 
 /* Inside code block lines, reset the per-span inline-code styles */
 .cm-code-block-line .chirami-inline-code {
@@ -348,7 +391,7 @@ body ::selection {
   -webkit-appearance: none;
   width: 16px;
   height: 16px;
-  border: 1.5px solid color-mix(in srgb, var(--chirami-text) 30%, transparent);
+  border: 1.5px solid color-mix(in srgb, var(--chirami-text) 58%, transparent);
   border-radius: 50%;
   background: transparent;
   cursor: pointer;
@@ -356,6 +399,13 @@ body ::selection {
   margin: 0 0 1px 0;
   position: relative;
   flex-shrink: 0;
+  transition: background-color 0.12s ease-out, border-color 0.12s ease-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cm-editor input[type="checkbox"] {
+    transition: none;
+  }
 }
 
 /* Checked state uses the note's accent colour rather than the system
@@ -384,7 +434,7 @@ body ::selection {
 
 /* Checked task line dimming with strikethrough */
 .cm-task-checked {
-  color: color-mix(in srgb, var(--chirami-text) 55%, transparent);
+  color: color-mix(in srgb, var(--chirami-text) 70%, transparent);
   text-decoration: line-through;
   text-decoration-color: color-mix(in srgb, var(--chirami-text) 30%, transparent);
 }
@@ -446,9 +496,12 @@ body ::selection {
   position: relative;
 }
 
-/* Inner scroller owns overflow so the hover button stays pinned to the wrap */
+/* Inner scroller owns overflow so the hover button stays pinned to the wrap.
+   The room on the left is for the frame of a cell being edited. */
 .cm-table-scroll {
   overflow-x: auto;
+  margin-left: -5px;
+  padding-left: 5px;
 }
 
 .cm-table-widget table {
@@ -457,16 +510,23 @@ body ::selection {
   font-size: var(--chirami-font-size);
 }
 
+/* Lines between the rows only. Without a frame, the first column starts where
+   body text does. */
 .cm-table-widget th,
 .cm-table-widget td {
-  border: 1px solid var(--chirami-border);
-  padding: 4px 8px;
+  padding: 6px 12px 6px 0;
   text-align: left;
 }
 
-.cm-table-widget thead tr {
-  background: var(--chirami-surface);
-  font-weight: bold;
+.cm-table-widget tr:not(:last-child) > *,
+.cm-table-widget thead th {
+  border-bottom: 1px solid var(--chirami-border);
+}
+
+.cm-table-widget th {
+  font-size: 0.86em;
+  font-weight: 600;
+  color: var(--chirami-muted);
 }
 
 /* Edit-as-Markdown button (hidden by default, shown on hover).
@@ -502,10 +562,18 @@ body ::selection {
   pointer-events: auto;
 }
 
-.cm-table-widget td.cm-table-cell-editing,
-.cm-table-widget th.cm-table-cell-editing {
-  outline: 2px solid var(--chirami-accent);
-  outline-offset: -2px;
+.cm-table-widget .cm-table-cell-editing {
+  position: relative;
+}
+
+/* Cells have no padding on the left, so the frame is drawn a little outside. */
+.cm-table-widget .cm-table-cell-editing::after {
+  content: '';
+  position: absolute;
+  inset: 0 4px 0 -5px;
+  border: 2px solid var(--chirami-accent);
+  border-radius: 3px;
+  pointer-events: none;
 }
 
 .cm-table-cell-input {
@@ -732,11 +800,14 @@ body ::selection {
   color: var(--chirami-muted);
 }
 
-/* Search / replace panel (@codemirror/search standard panel).
-   The default panel ships with bare white styling that clashes with the note
-   theme and is too tall for narrow note windows (~248pt). Restyle it to use the
-   --chirami-* theme variables and compact spacing while keeping all controls
-   (find / next / prev / all / case / regexp / word / replace) functional. */
+/* The accent behind the row would leave too little contrast. */
+.cm-slash-picker-item:hover .cm-slash-picker-desc,
+.cm-slash-picker-item--selected .cm-slash-picker-desc {
+  color: color-mix(in srgb, var(--chirami-text) 88%, transparent);
+}
+
+/* Find bar (searchPanel.ts): one row, with the options and the replace field below
+   it on demand. */
 .cm-editor .cm-panels {
   background-color: var(--chirami-surface-raised);
   color: var(--chirami-text);
@@ -752,37 +823,36 @@ body ::selection {
 }
 
 .cm-editor .cm-panel.cm-search {
-  position: relative;
+  padding: 6px 8px;
+  font-size: 12px;
+}
+
+.cm-search-row {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  /* border-box: the panel is laid out at the editor's full width, so with the
-     default content-box the horizontal padding pushed the last button (and the
-     replace row) past the right edge, under the close button. */
-  box-sizing: border-box;
-  gap: 3px 4px;
-  /* Reserve space on the right for the absolutely-positioned close button. */
-  padding: 4px 22px 4px 6px;
-  font-size: 12px;
-  background-color: var(--chirami-surface-raised);
-  color: var(--chirami-text);
+  gap: 4px 6px;
 }
 
-/* Force a line break before the replace row (the panel inserts a <br>). */
-.cm-editor .cm-panel.cm-search br {
-  flex-basis: 100%;
-  height: 0;
+/* Below the search field. The space on the left is where the pointer is after the
+   button at the start of the first row has opened the details. */
+.cm-search-details .cm-search-row {
+  margin: 6px 0 0 24px;
+}
+
+/* CodeMirror gives everything in the panel a margin; the rows have a gap instead. */
+.cm-editor .cm-panel.cm-search .cm-search-row > * {
   margin: 0;
 }
 
 .cm-editor .cm-panel.cm-search .cm-textfield {
-  flex: 1 1 96px;
+  flex: 1 1 60px;
   min-width: 0;
   padding: 2px 6px;
   font-size: 12px;
   line-height: 1.35;
   color: var(--chirami-text);
-  background-color: var(--chirami-surface);
+  background-color: var(--chirami-bg);
   border: 1px solid var(--chirami-border);
   border-radius: 5px;
   outline: none;
@@ -823,47 +893,28 @@ body ::selection {
 .cm-editor .cm-panel.cm-search label {
   display: inline-flex;
   align-items: center;
-  gap: 3px;
+  gap: 4px;
   font-size: 11.5px;
   color: var(--chirami-muted);
   white-space: nowrap;
   cursor: pointer;
 }
 
-/* Reset the round task-checkbox styling (`.cm-editor input[type="checkbox"]`,
-   which also matches here since the panel lives inside .cm-editor) back to a
-   native square checkbox for the search options. */
-.cm-editor .cm-panel.cm-search label input[type="checkbox"] {
-  appearance: auto;
-  -webkit-appearance: checkbox;
+/* Square version of the task checkbox. A native one follows the system appearance
+   and glares on a dark note. */
+.cm-editor .cm-panel.cm-search input[type="checkbox"] {
   width: 13px;
   height: 13px;
   margin: 0;
-  border: none;
-  border-radius: 0;
-  background: none;
-  accent-color: var(--chirami-accent);
-  vertical-align: middle;
+  border-width: 1px;
+  border-radius: 3px;
 }
 
-/* Cancel the round-checkbox checkmark pseudo-element inherited from the global
-   task-checkbox rule. */
-.cm-editor .cm-panel.cm-search label input[type="checkbox"]:checked {
-  background: none;
-}
-
-.cm-editor .cm-panel.cm-search label input[type="checkbox"]:checked::after {
-  content: none;
-}
-
-/* Close button (×): no name-based class, target by name attribute.
-   Centred on the first row (the search field) instead of floating in the
-   panel's top corner, which read as a stray glyph above the row. */
-.cm-editor .cm-panel.cm-search button[name="close"] {
-  position: absolute;
-  top: 4px;
-  right: 4px;
-  width: 16px;
+/* Show/hide the details, close the panel */
+.cm-editor .cm-panel.cm-search .cm-search-icon {
+  position: static;
+  flex: 0 0 auto;
+  width: 18px;
   height: 20px;
   padding: 0;
   font-size: 15px;
@@ -876,9 +927,13 @@ body ::selection {
   cursor: pointer;
 }
 
-.cm-editor .cm-panel.cm-search button[name="close"]:hover {
+.cm-editor .cm-panel.cm-search .cm-search-icon:hover {
   color: var(--chirami-text);
   background-color: color-mix(in srgb, var(--chirami-text) 10%, transparent);
+}
+
+.cm-search-icon[aria-expanded="true"] {
+  transform: rotate(90deg);
 }
 
 /* Search match highlighting — derive from theme variables so matches read well
