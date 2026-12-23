@@ -5,6 +5,7 @@ import type { SyntaxNode } from "@lezer/common";
 import { describe, expect, it } from "vitest";
 import { codePasteTransaction, listPasteTransaction } from "./listPaste";
 import { orderedListRenumber } from "./orderedListRenumber";
+import { parsed } from "./testState";
 
 /**
  * Pastes `text` at the "|" in `doc`, or over the text between "⟦" and "⟧";
@@ -13,11 +14,11 @@ import { orderedListRenumber } from "./orderedListRenumber";
 function pasteList(doc: string, text: string): string | null {
   const anchor = doc.search(/[|⟦]/);
   const head = Math.max(anchor, doc.indexOf("⟧") - 1);
-  const state = EditorState.create({
+  const state = parsed(EditorState.create({
     doc: doc.replace(/[|⟦⟧]/g, ""),
     selection: { anchor, head },
     extensions: [markdown({ base: markdownLanguage }), orderedListRenumber],
-  });
+  }));
   const spec = listPasteTransaction(state, text);
   return spec ? state.update(spec).state.doc.toString() : null;
 }
@@ -197,7 +198,7 @@ describe("pasting into a code block", () => {
   function pasteCode(doc: string, text: string): string | null {
     const anchor = doc.search(/[|⟦]/);
     const head = Math.max(anchor, doc.indexOf("⟧") - 1);
-    const state = EditorState.create({ doc: doc.replace(/[|⟦⟧]/g, ""), selection: { anchor, head }, extensions: [markdown({ base: markdownLanguage })] });
+    const state = parsed(EditorState.create({ doc: doc.replace(/[|⟦⟧]/g, ""), selection: { anchor, head }, extensions: [markdown({ base: markdownLanguage })] }));
     let code: SyntaxNode | null = null;
     syntaxTree(state).iterate({
       from: anchor,

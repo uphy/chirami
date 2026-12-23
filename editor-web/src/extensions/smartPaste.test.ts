@@ -6,6 +6,7 @@ import { describe, expect, it } from "vitest";
 import { isPreformattedHtml, isSingleImageHtml } from "./pasteHtml";
 import { isMarkdownText, normalizeListLines } from "./pasteText";
 import { clipboardToMarkdown, htmlToMarkdown, smartPaste } from "./smartPaste";
+import { parsed } from "./testState";
 
 describe("htmlToMarkdown", () => {
   it("indents nested bullets with tabs and uses '- ' markers", () => {
@@ -194,7 +195,8 @@ describe("the paste event", () => {
   function paste(doc: string, plain: string, html = ""): string {
     const anchor = doc.indexOf("|");
     const extensions = [markdown({ base: markdownLanguage }), smartPaste];
-    const view = new EditorView({ state: EditorState.create({ doc: doc.replace("|", ""), selection: { anchor }, extensions }), parent: document.body });
+    const state = parsed(EditorState.create({ doc: doc.replace("|", ""), selection: { anchor }, extensions }));
+    const view = new EditorView({ state, parent: document.body });
     const event = new Event("paste", { bubbles: true, cancelable: true });
     const data = { "text/plain": plain, "text/html": html } as Record<string, string>;
     Object.defineProperty(event, "clipboardData", { value: { getData: (type: string) => data[type] ?? "", items: [] } });
