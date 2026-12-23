@@ -2,8 +2,16 @@ import { syntaxTree } from "@codemirror/language";
 import { EditorState, TransactionSpec } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import type { SyntaxNode } from "@lezer/common";
-import { listPasteTransaction } from "./listPaste";
-import { isPreformattedHtml, isSingleImageHtml, normalizedHtml, TABBED_TEXT_ATTRIBUTE } from "./pasteHtml";
+import { codePasteTransaction, listPasteTransaction } from "./listPaste";
+import {
+  htmlFormatting,
+  isPreformattedHtml,
+  isSingleImageHtml,
+  joinLineElements,
+  normalizedHtml,
+  TABBED_TEXT_ATTRIBUTE,
+} from "./pasteHtml";
+import { isMarkdownText, normalizeListLines } from "./pasteText";
 import TurndownService from "turndown";
 import { gfm } from "turndown-plugin-gfm";
 import { postToSwift } from "../bridge";
@@ -37,6 +45,8 @@ turndown.addRule("listItem", {
       .replace(/\n+$/, "")
       // The same <p> would put an empty line above a nested list.
       .replace(/^([^\n]+)\n\n(?=- |1\. )/, "$1\n")
+      // A checkbox that arrives as text, as from Notion.
+      .replace(/^\\\[([ \u00a0xX])\\\](?=\s|$)/, "[$1]")
       .replace(/\n/gm, "\n\t");
 
     const parent = node.parentNode as HTMLElement | null;
@@ -120,21 +130,6 @@ turndown.addRule("tabbedText", {
   replacement: (_content, node) => `\n\n${turndown.escape(node.textContent ?? "")}\n\n`,
 });
 
-const TEXT_BULLETS = ["• ", "◦ ", "▪ "];
-
-// Slack copies bullets as literal "• " text lines; make them Markdown list items.
-function convertTextBullets(markdown: string): string {
-  return markdown
-    .split("\n")
-    .map((line) => {
-      const trimmed = line.trimStart();
-      const bullet = TEXT_BULLETS.find((b) => trimmed.startsWith(b));
-      if (!bullet) return line;
-      return line.slice(0, line.length - trimmed.length) + "- " + trimmed.slice(bullet.length);
-    })
-    .join("\n");
-}
-
 const WORD_CHAR_RE = /[\p{L}\p{N}]/u;
 
 // Turndown escapes every "_" it finds in a text node, so `user_name` lands
@@ -187,12 +182,36 @@ function unescapeIntrawordUnderscores(escaped: string): string {
 const escapeMarkdown = turndown.escape.bind(turndown);
 turndown.escape = (text: string) => unescapeIntrawordUnderscores(escapeMarkdown(text));
 
-/** Converts pasted HTML into Chirami-flavored Markdown (tab-indented lists). */
-export function htmlToMarkdown(html: string): string {
-  const markdown = turndown.turndown(normalizedHtml(html));
+/** The same conversion for text that is Markdown already. */
+const literalTurndown: TurndownService = Object.create(turndown, { escape: { value: (text: string) => text } });
+
+function bodyToMarkdown(body: HTMLElement, service = turndown): string {
   // Browsers copy the spaces around bold text, links and code as non-breaking
   // ones. They look the same, but searching and running a command then fail.
-  return convertTextBullets(markdown.replace(/\u00a0/g, " "));
+  return normalizeListLines(service.turndown(body).replace(/\u00a0/g, " "));
+}
+
+/** Converts pasted HTML into Chirami-flavored Markdown (tab-indented lists). */
+export function htmlToMarkdown(html: string): string {
+  return bodyToMarkdown(normalizedHtml(html));
+}
+
+/** What to paste for the HTML on the clipboard and the plain text next to it. */
+export function clipboardToMarkdown(html: string, plain: string): string {
+  // Code copied from an editor (VS Code, JetBrains) arrives as `white-space:
+  // pre` HTML; converting it would escape `*`/`#`, split every line into a
+  // paragraph and drop indentation, so use the plain text.
+  if (!html || isPreformattedHtml(html)) return normalizeListLines(plain);
+  const body = normalizedHtml(html);
+  // Markdown typed into a chat or a mail. Escaped like other text it would end
+  // up as "\- a", which is neither a list nor what was copied.
+  const formatting = htmlFormatting(body);
+  if (formatting !== "structure" && isMarkdownText(plain)) {
+    if (formatting === "none") return normalizeListLines(plain);
+    joinLineElements(body);
+    return bodyToMarkdown(body, literalTurndown);
+  }
+  return bodyToMarkdown(body) || normalizeListLines(plain);
 }
 
 function isUrl(text: string): boolean {
@@ -243,55 +262,61 @@ export const smartPaste = EditorView.domEventHandlers({
       }
     }
 
+    const paste = (transaction: TransactionSpec) => {
+      event.preventDefault();
+      view.dispatch(transaction);
+      return true;
+    };
+
     // Inside code, the text is literal: no link wrapping, no HTML conversion.
-    if (isInCode(state, state.selection.main.from)) {
-      return false;
+    const code = codeAt(state, state.selection.main.from);
+    if (code) {
+      const transaction = codePasteTransaction(state, rawPlain, code);
+      return transaction !== null && paste(transaction);
     }
 
     // 2. URL (takes priority over HTML per spec)
     if (isUrl(plainText)) {
-      event.preventDefault();
-      view.dispatch({
+      return paste({
         ...pasteTransaction(state, `[](${plainText})`),
         selection: { anchor: state.selection.main.from + 1 },
       });
-      return true;
     }
 
-    // 3. HTML. Code copied from an editor (VS Code, JetBrains) arrives as
-    // `white-space: pre` HTML; converting it would escape `*`/`#`, split every
-    // line into a paragraph and drop indentation, so use the plain text.
-    const text = (html && !isPreformattedHtml(html) && htmlToMarkdown(html)) || rawPlain;
+    // 3. HTML and Markdown
+    const text = clipboardToMarkdown(html, rawPlain);
     if (!text) return false;
 
-    // 4. Lists, and text with several lines pasted into a list item, are
-    // re-indented to fit the item at the cursor.
-    const transaction = listPasteTransaction(state, text)
-      ?? (text !== rawPlain ? pasteTransaction(state, text) : null);
-    if (transaction) {
-      event.preventDefault();
-      view.dispatch(transaction);
-      return true;
-    }
+    // 4. Lists, and text with several lines pasted into a list item or a quote,
+    // are fitted to the line at the cursor.
+    const transaction = listPasteTransaction(state, text);
+    if (transaction) return paste(transaction);
 
     // 5. Plain text → default handling
-    return false;
+    if (text === rawPlain) return false;
+    // In the middle of a line, "• x" is no list item.
+    const line = state.doc.lineAt(state.selection.main.from);
+    const inLine = state.sliceDoc(line.from, state.selection.main.from).trim() !== "";
+    if (inLine && text === normalizeListLines(rawPlain) && !rawPlain.includes("\n")) return false;
+    return paste(pasteTransaction(state, text));
   },
 });
 
-const CODE_NODES = new Set(["FencedCode", "CodeBlock", "InlineCode", "CodeText"]);
+const CODE_NODES = new Set(["FencedCode", "CodeBlock", "InlineCode"]);
 
-function isInCode(state: EditorState, pos: number): boolean {
+/** The code that the text at `pos` is part of, or null. */
+function codeAt(state: EditorState, pos: number): SyntaxNode | null {
+  let code: SyntaxNode | null = null;
   for (let node: SyntaxNode | null = syntaxTree(state).resolveInner(pos, -1); node; node = node.parent) {
-    if (CODE_NODES.has(node.name)) {
-      // The opening fence line itself is not "inside" the code.
-      if (node.name === "FencedCode" && state.doc.lineAt(node.from).number === state.doc.lineAt(pos).number) {
-        return false;
-      }
-      return true;
-    }
+    if (!CODE_NODES.has(node.name)) continue;
+    // Right behind the closing backtick the code is over.
+    if (node.name === "InlineCode" && node.to === pos) continue;
+    // The opening fence line itself is not "inside" the code.
+    if (node.name === "FencedCode" && state.doc.lineAt(node.from).number === state.doc.lineAt(pos).number) continue;
+    // Code in a Markdown code block has a syntax tree of its own; the block around it counts.
+    code = node;
   }
-  return false;
+  return code;
 }
 
 // Cmd+Shift+V: force plain text paste via Swift (navigator.clipboard is blocked in WKWebView)
