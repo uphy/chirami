@@ -24,8 +24,10 @@
  *   --chirami-font-size       Font size
  */
 
-/* Default theme: yellow */
-:root {
+/* Values for custom themes, which get every variable they do not set from here.
+   They stay the same when the built-in themes change, so that a custom theme
+   keeps its colours. `:where()` gives way to any rule in the user's CSS file. */
+:where(:root) {
   --chirami-bg: rgb(255, 245, 184);
   --chirami-text: rgb(115, 97, 26);
   --chirami-accent: rgb(140, 94, 26);
@@ -47,10 +49,20 @@
   --chirami-overlay: rgba(0, 0, 0, 0.28);
   --chirami-font: -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif;
   --chirami-font-size: 14px;
+  /* Code blocks: VS Code Light+ */
+  --chirami-syntax-keyword: #0070c1;
+  --chirami-syntax-string: #a31515;
+  --chirami-syntax-string2: #811f3f;
+  --chirami-syntax-number: #098658;
+  --chirami-syntax-comment: #008000;
+  --chirami-syntax-type: #267f99;
+  --chirami-syntax-property: #795e26;
+  --chirami-syntax-atom: #0000ff;
+  --chirami-syntax-invalid: #cd3131;
 }
 
 @media (prefers-color-scheme: dark) {
-  :root {
+  :where(:root) {
     --chirami-bg: rgb(77, 71, 38);
     --chirami-text: rgb(235, 224, 166);
     --chirami-accent: rgb(242, 204, 115);
@@ -66,119 +78,150 @@
     --chirami-danger: color-mix(in srgb, #ff6b5e 72%, var(--chirami-text) 28%);
     --chirami-warning: color-mix(in srgb, #ffd85c 84%, var(--chirami-text) 16%);
     --chirami-overlay: rgba(0, 0, 0, 0.4);
+    /* Code blocks: VS Code Dark+ */
+    --chirami-syntax-keyword: #569cd6;
+    --chirami-syntax-string: #ce9178;
+    --chirami-syntax-string2: #d16969;
+    --chirami-syntax-number: #b5cea8;
+    --chirami-syntax-comment: #6a9955;
+    --chirami-syntax-type: #4ec9b0;
+    --chirami-syntax-property: #dcdcaa;
+    --chirami-syntax-atom: #569cd6;
+    --chirami-syntax-invalid: #f44747;
   }
 }
 
-/* yellow */
-[data-chirami-theme="yellow"] {
-  --chirami-bg: rgb(255, 245, 184);
-  --chirami-text: rgb(115, 97, 26);
-  --chirami-accent: rgb(140, 94, 26);
-  --chirami-link: rgb(36, 98, 191);
-  --chirami-code: rgb(35, 126, 49);
+/* Shared by the built-in themes and by notes without a theme. Mixed from the paper,
+   text and accent, so it also fits when the user's CSS file sets one of those. */
+:where(:root:not([data-chirami-theme]), [data-chirami-theme="yellow"], [data-chirami-theme="blue"],
+  [data-chirami-theme="green"], [data-chirami-theme="pink"], [data-chirami-theme="purple"], [data-chirami-theme="gray"]) {
+  --chirami-link: rgb(11, 88, 187);
+  --chirami-code: color-mix(in srgb, var(--chirami-accent) 45%, var(--chirami-text));
+  --chirami-muted: color-mix(in srgb, var(--chirami-text) 70%, var(--chirami-bg));
+  --chirami-border: color-mix(in srgb, var(--chirami-text) 14%, transparent);
+  --chirami-code-bg: color-mix(in srgb, var(--chirami-text) 5.5%, transparent);
+  --chirami-selection: color-mix(in srgb, var(--chirami-accent) 26%, transparent);
+  /* Code blocks: the Light+ hues, darkened for coloured paper */
+  --chirami-syntax-keyword: color-mix(in srgb, #0070c1 74%, var(--chirami-text));
+  --chirami-syntax-string: color-mix(in srgb, #a31515 74%, var(--chirami-text));
+  --chirami-syntax-string2: color-mix(in srgb, #811f3f 74%, var(--chirami-text));
+  --chirami-syntax-number: color-mix(in srgb, #098658 70%, var(--chirami-text));
+  --chirami-syntax-comment: color-mix(in srgb, #008000 74%, var(--chirami-text));
+  --chirami-syntax-type: color-mix(in srgb, #267f99 68%, var(--chirami-text));
+  --chirami-syntax-property: color-mix(in srgb, #795e26 74%, var(--chirami-text));
+  --chirami-syntax-atom: color-mix(in srgb, #0000ff 74%, var(--chirami-text));
+  --chirami-syntax-invalid: color-mix(in srgb, #cd3131 74%, var(--chirami-text));
 }
 
 @media (prefers-color-scheme: dark) {
-  [data-chirami-theme="yellow"] {
-    --chirami-bg: rgb(77, 71, 38);
-    --chirami-text: rgb(235, 224, 166);
-    --chirami-accent: rgb(242, 204, 115);
-    --chirami-link: rgb(133, 184, 255);
-    --chirami-code: rgb(92, 205, 111);
+  :where(:root:not([data-chirami-theme]), [data-chirami-theme="yellow"], [data-chirami-theme="blue"],
+    [data-chirami-theme="green"], [data-chirami-theme="pink"], [data-chirami-theme="purple"], [data-chirami-theme="gray"]) {
+    --chirami-link: rgb(142, 195, 249);
+    --chirami-muted: color-mix(in srgb, var(--chirami-text) 72%, var(--chirami-bg));
+    --chirami-border: color-mix(in srgb, var(--chirami-text) 16%, transparent);
+    --chirami-surface: color-mix(in srgb, var(--chirami-bg) 92%, var(--chirami-text));
+    --chirami-surface-strong: color-mix(in srgb, var(--chirami-bg) 84%, var(--chirami-text));
+    /* Just above the paper: a lighter grey would swallow the muted text on it. */
+    --chirami-surface-raised: color-mix(in srgb, var(--chirami-bg) 91%, white);
+    --chirami-code-bg: color-mix(in srgb, var(--chirami-text) 8%, transparent);
+    --chirami-selection: color-mix(in srgb, var(--chirami-accent) 34%, transparent);
+    /* Code blocks: the Dark+ hues, the darker ones lightened */
+    --chirami-syntax-keyword: #79b3e3;
+    --chirami-syntax-string: #d69d86;
+    --chirami-syntax-string2: #df9696;
+    --chirami-syntax-number: #b5cea8;
+    --chirami-syntax-comment: #8db57b;
+    --chirami-syntax-type: #4ec9b0;
+    --chirami-syntax-property: #dcdcaa;
+    --chirami-syntax-atom: #79b3e3;
+    --chirami-syntax-invalid: #ff8078;
   }
 }
 
-/* blue */
+/* Paper, text and accent of the built-in themes. The text is close to black (or
+   white) with a trace of the paper's hue; only marks and links are colourful. */
+:where(:root:not([data-chirami-theme])),
+[data-chirami-theme="yellow"] {
+  --chirami-bg: rgb(255, 244, 189);
+  --chirami-text: rgb(48, 44, 23);
+  --chirami-accent: rgb(149, 95, 0);
+}
+
+@media (prefers-color-scheme: dark) {
+  :where(:root:not([data-chirami-theme])),
+  [data-chirami-theme="yellow"] {
+    --chirami-bg: rgb(49, 41, 27);
+    --chirami-text: rgb(238, 229, 214);
+    --chirami-accent: rgb(233, 194, 96);
+  }
+}
+
 [data-chirami-theme="blue"] {
-  --chirami-bg: rgb(184, 224, 255);
-  --chirami-text: rgb(31, 64, 115);
-  --chirami-accent: rgb(33, 56, 140);
-  --chirami-link: rgb(0, 85, 212);
-  --chirami-code: rgb(22, 96, 170);
+  --chirami-bg: rgb(207, 235, 255);
+  --chirami-text: rgb(28, 45, 60);
+  --chirami-accent: rgb(22, 113, 175);
 }
 
 @media (prefers-color-scheme: dark) {
   [data-chirami-theme="blue"] {
-    --chirami-bg: rgb(38, 56, 77);
-    --chirami-text: rgb(179, 209, 242);
-    --chirami-accent: rgb(153, 204, 255);
-    --chirami-link: rgb(110, 178, 255);
-    --chirami-code: rgb(77, 191, 242);
+    --chirami-bg: rgb(28, 44, 57);
+    --chirami-text: rgb(219, 232, 244);
+    --chirami-accent: rgb(126, 208, 255);
   }
 }
 
-/* green */
 [data-chirami-theme="green"] {
-  --chirami-bg: rgb(194, 245, 194);
-  --chirami-text: rgb(38, 89, 38);
-  --chirami-accent: rgb(20, 89, 79);
-  --chirami-link: rgb(21, 94, 186);
-  --chirami-code: rgb(23, 118, 57);
+  --chirami-bg: rgb(208, 247, 214);
+  --chirami-text: rgb(30, 48, 34);
+  --chirami-accent: rgb(39, 127, 67);
 }
 
 @media (prefers-color-scheme: dark) {
   [data-chirami-theme="green"] {
-    --chirami-bg: rgb(38, 71, 38);
-    --chirami-text: rgb(179, 235, 179);
-    --chirami-accent: rgb(115, 217, 194);
-    --chirami-link: rgb(126, 183, 255);
-    --chirami-code: rgb(89, 224, 140);
+    --chirami-bg: rgb(33, 46, 35);
+    --chirami-text: rgb(220, 235, 223);
+    --chirami-accent: rgb(137, 222, 156);
   }
 }
 
-/* pink */
 [data-chirami-theme="pink"] {
-  --chirami-bg: rgb(255, 194, 214);
-  --chirami-text: rgb(128, 38, 56);
-  --chirami-accent: rgb(153, 38, 74);
-  --chirami-link: rgb(34, 84, 184);
-  --chirami-code: rgb(170, 32, 74);
+  --chirami-bg: rgb(255, 218, 225);
+  --chirami-text: rgb(58, 36, 41);
+  --chirami-accent: rgb(165, 72, 98);
 }
 
 @media (prefers-color-scheme: dark) {
   [data-chirami-theme="pink"] {
-    --chirami-bg: rgb(77, 46, 56);
-    --chirami-text: rgb(242, 184, 199);
-    --chirami-accent: rgb(255, 153, 176);
-    --chirami-link: rgb(140, 186, 255);
-    --chirami-code: rgb(250, 140, 179);
+    --chirami-bg: rgb(54, 36, 40);
+    --chirami-text: rgb(244, 224, 228);
+    --chirami-accent: rgb(255, 164, 188);
   }
 }
 
-/* purple */
 [data-chirami-theme="purple"] {
-  --chirami-bg: rgb(224, 194, 255);
-  --chirami-text: rgb(77, 38, 115);
-  --chirami-accent: rgb(94, 38, 140);
-  --chirami-link: rgb(40, 74, 199);
-  --chirami-code: rgb(115, 38, 191);
+  --chirami-bg: rgb(233, 220, 254);
+  --chirami-text: rgb(47, 39, 58);
+  --chirami-accent: rgb(123, 87, 167);
 }
 
 @media (prefers-color-scheme: dark) {
   [data-chirami-theme="purple"] {
-    --chirami-bg: rgb(56, 46, 77);
-    --chirami-text: rgb(217, 191, 242);
-    --chirami-accent: rgb(199, 163, 255);
-    --chirami-link: rgb(150, 180, 255);
-    --chirami-code: rgb(184, 140, 250);
+    --chirami-bg: rgb(46, 38, 57);
+    --chirami-text: rgb(233, 227, 243);
+    --chirami-accent: rgb(216, 179, 255);
   }
 }
 
-/* gray */
 [data-chirami-theme="gray"] {
-  --chirami-bg: rgb(224, 224, 224);
-  --chirami-text: rgb(64, 64, 64);
-  --chirami-accent: rgb(56, 66, 89);
-  --chirami-link: rgb(25, 92, 184);
-  --chirami-code: rgb(51, 102, 140);
+  --chirami-bg: rgb(234, 235, 237);
+  --chirami-text: rgb(42, 43, 46);
+  --chirami-accent: rgb(93, 109, 134);
 }
 
 @media (prefers-color-scheme: dark) {
   [data-chirami-theme="gray"] {
-    --chirami-bg: rgb(64, 64, 64);
-    --chirami-text: rgb(209, 209, 209);
-    --chirami-accent: rgb(171, 186, 209);
-    --chirami-link: rgb(127, 173, 255);
-    --chirami-code: rgb(140, 191, 217);
+    --chirami-bg: rgb(41, 42, 44);
+    --chirami-text: rgb(229, 230, 232);
+    --chirami-accent: rgb(184, 200, 226);
   }
 }

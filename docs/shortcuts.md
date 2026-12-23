@@ -10,6 +10,7 @@ title: Keyboard Shortcuts
 | Cmd+B | Bold selection (`**text**`); again on bold text removes it |
 | Cmd+I | Italic selection (`*text*`); again on italic text removes it |
 | Cmd+F | Open find bar |
+| Cmd+Option+F | Open find bar with the replace field |
 | Cmd+= / Cmd++ | Increase font size |
 | Cmd+- | Decrease font size |
 | Ctrl+Option+= / Ctrl+Option++ | Scale window up |

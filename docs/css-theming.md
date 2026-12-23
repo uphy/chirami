@@ -33,8 +33,8 @@ Two ways to override variables:
 
 From lowest to highest:
 
-1. Built-in defaults (`:root` in `chirami-default.css`)
-2. Built-in themes (`[data-chirami-theme="..."]`)
+1. Built-in defaults (`:where(:root)` in `chirami-default.css`)
+2. Built-in themes (`[data-chirami-theme="..."]`; notes without a theme are yellow)
 3. User `css_file`
 4. `appearance.variables` (inline style on `<html>`)
 5. Runtime adjustments from `Cmd+`/`Cmd+-` (also inline; overwrites step 4 for `--chirami-font-size`)
@@ -46,9 +46,10 @@ From lowest to highest:
 | `--chirami-bg` | Note background color, also used for the title bar and the note list. Any CSS color works: `#272822`, `rgb(...)`, `hsl(...)`, `color-mix(...)`. Set the opacity with `transparency` in `config.yaml` |
 | `--chirami-text` | Primary text color |
 | `--chirami-accent` | Interactive / emphasis color |
+| `--chirami-link` | Link color |
 | `--chirami-muted` | Secondary text color |
 | `--chirami-border` | Standard border color |
-| `--chirami-surface` | Embedded widget surface (table headers, callouts, chips) — recessed, so mix toward `--chirami-text` |
+| `--chirami-surface` | Embedded widget surface (buttons, chips) — recessed, so mix toward `--chirami-text` |
 | `--chirami-surface-strong` | Stronger embedded surface |
 | `--chirami-surface-raised` | Raised controls / popovers (slash picker, search panel) — elevated, so mix toward the lighter side |
 | `--chirami-code` | Inline code text color |
@@ -75,7 +76,11 @@ The following themes are defined in `chirami-default.css`. Reference them with t
 | `purple` | Purple tone |
 | `gray` | Neutral gray |
 
-All built-in themes support both light and dark mode via `@media (prefers-color-scheme: dark)`.
+All built-in themes support both light and dark mode via `@media (prefers-color-scheme: dark)`. In both, body text has a contrast ratio of about 11 or more with the note, and links, secondary text and code at least 4.5.
+
+They set the background, text and accent color. Most of the other colors are mixed from those three, so they follow when you override one of them in `:root`, in a built-in theme's selector or in `appearance.variables`.
+
+A theme with a name of its own gets the variables it does not set from the built-in defaults instead. Those stay as they are when the built-in themes change, so a custom theme keeps its look.
 
 ## Customization Examples
 
@@ -97,6 +102,7 @@ All built-in themes support both light and dark mode via `@media (prefers-color-
   --chirami-bg: #272822;
   --chirami-text: #f8f8f2;
   --chirami-accent: #66d9e8;
+  --chirami-link: #66d9e8;
   --chirami-code: #a6e22e;
   --chirami-muted: color-mix(in srgb, var(--chirami-text) 72%, var(--chirami-bg) 28%);
   --chirami-border: color-mix(in srgb, var(--chirami-text) 20%, transparent);

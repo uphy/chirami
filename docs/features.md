@@ -24,8 +24,8 @@ Chirami renders Markdown in an Obsidian-style Live Preview: the block containing
 - Task lists (`- [ ]`, `- [x]`) — clickable checkboxes
 - Nested lists
 - Blockquotes (`>`)
-- Obsidian callouts (`> [!type] title`) — styled callout blocks with colored border, background, and icon
-- Code blocks with syntax highlighting (triple backticks with optional language)
+- Obsidian callouts (`> [!type] title`) — styled callout blocks with colored background, title, and icon
+- Code blocks with syntax highlighting (triple backticks with optional language) — a ` ``` ` line is shown when the cursor is on it
 - Mermaid diagrams (` ```mermaid ` blocks) — rendered as SVG when cursor is outside the block
 - Excalidraw diagrams (` ```excalidraw ` blocks) — rendered as SVG preview; hover to show Edit button, click to open fullscreen Excalidraw editor overlay
 - Tables (GitHub Flavored Markdown pipe syntax) — rendered as HTML tables; click a cell to edit it in place. See [Table editing](#editor-features).
@@ -40,9 +40,11 @@ Chirami renders Markdown in an Obsidian-style Live Preview: the block containing
 
 **Theme** — Configured per note in config.yaml (`theme: yellow/blue/green/pink/purple/gray`). Themes are defined via CSS custom properties — see [CSS Theming](css-theming.md) for customization.
 
-**Transparency** — Configured per note in config.yaml (`transparency: 0.0–1.0`). Only the note background is translucent; text, widgets and the title bar contents stay fully opaque so the note remains readable over any window behind it.
+**Transparency** — Configured per note in config.yaml (`transparency: 0.0–1.0`). Only the note background is translucent; text, widgets and the title bar contents stay fully opaque. What is behind the note is blurred, so text there does not mix with the text of the note. With **Reduce transparency** turned on in the macOS accessibility settings, notes are opaque.
 
 **Pin** — All notes show a pin button (📌) at the right end of the title bar. It is revealed on title bar hover while the note is unpinned, and stays visible while pinned. While pinned, the note stays visible even when focus moves to another window. Unpinned notes hide automatically when they lose focus. Pin state is persisted in state.yaml across restarts. Default: `cursor` notes start unpinned, `fixed` notes start pinned. Shortcut: **Cmd+Option+P**.
+
+**Active note** — The title and the title bar buttons are drawn in the text color of the note. They are paler while another window has the keyboard focus, so you can tell which of several notes you are typing into.
 
 **Pointer follows the note** — In multi-display setups, when a note with a fixed position opens on a different display from the mouse pointer, the pointer moves to the centre of the note. When the note hides, the pointer goes back to where it was, unless you moved it in the meantime. `cursor` notes open under the pointer and never move it.
 
@@ -84,7 +86,7 @@ excalidraw:
     - ~/.config/chirami/excalidraw/my-library.excalidrawlib
 ```
 
-**Obsidian Callouts** — Blockquotes starting with `> [!type]` are rendered as styled callout blocks (colored border, background, icon). All standard Obsidian callout types are supported: `note`, `tip`, `warning`, `danger`, `success`, `question`, `failure`, `abstract`, `example`, `quote`, and their aliases. The title defaults to the type name if omitted.
+**Obsidian Callouts** — Blockquotes starting with `> [!type]` are rendered as styled callout blocks (colored background, title, icon). All standard Obsidian callout types are supported: `note`, `tip`, `warning`, `danger`, `success`, `question`, `failure`, `abstract`, `example`, `quote`, and their aliases. The title defaults to the type name if omitted.
 
 **Table editing** — Tables render as HTML tables when the cursor is outside them. Click a cell to edit it in place:
 
@@ -108,7 +110,7 @@ Brackets and quotes replace the selection like normal typing.
 
 **Image Paste** — Paste an image from the clipboard (Cmd+V) to save it as a PNG file and insert a Markdown image link. See [Images](advanced.md#images).
 
-**Find** — Cmd+F opens the find bar.
+**Find** — Cmd+F opens the find bar. Enter goes to the next match, Shift+Enter to the previous one. The ▸ button shows the options (match case, regexp, by word) and the replace field; Cmd+Option+F opens the bar with them.
 
 **Font size** — Cmd+= / Cmd+- to increase or decrease the font size (range: 8–32).
 
