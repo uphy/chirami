@@ -38,7 +38,7 @@
     "globals": "^17.7.0",
     "jsdom": "^31.3.0",
     "typescript": "^5",
-    "typescript-eslint": "^8.65.0",
+    "typescript-eslint": "^8.70.1",
     "vitest": "^4.1.10"
   }
 }
