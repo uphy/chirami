@@ -19,7 +19,7 @@ title: Keyboard Shortcuts
 | Tab (on list item) | Indent list item together with its children |
 | Shift+Tab (on list item) | Dedent list item together with its children |
 | Tab (with selection) | Indent all selected lines |
-| Shift+Tab (with selection) | Dedent all selected lines |
+| Shift+Tab (with selection) | Dedent all selected lines, and the children of selected list items |
 | Enter (on list item) | Continue list with next marker |
 | Enter (on empty list item) | End list |
 | Shift+Enter (on list item) | Line break inside the item (continuation line) |

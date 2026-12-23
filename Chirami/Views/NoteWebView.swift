@@ -318,10 +318,8 @@ final class NoteWebView: NSView {
     /// Whether the CSS paints the note background.
     ///
     /// Normally the NSPanel owns the background (see `setBackgroundAlpha`) and the
-    /// document stays transparent. If the theme's `--chirami-bg` cannot be parsed
-    /// into an NSColor (e.g. a user theme that resolves to `color-mix(...)`), the
-    /// panel colour would be wrong, so the CSS takes the background back — opaque,
-    /// but in the right colour.
+    /// document stays transparent. If the theme's `--chirami-bg` is not a colour,
+    /// the panel cannot follow it, so the CSS takes the background back.
     private func setBodyPaintsBackground(_ painted: Bool) {
         let percent = painted ? "100%" : "0%"
         guard percent != appliedBodyBackgroundPercent else { return }
@@ -417,31 +415,47 @@ final class NoteWebView: NSView {
         fetchAndApplyPanelBackground()
     }
 
-    /// Reads the computed --chirami-bg value from CSS and applies it to the containing NSPanel.
+    /// Returns the note background as [red, green, blue] (0–255), or null when
+    /// `--chirami-bg` is not a colour. Painting it on a canvas turns every CSS
+    /// notation (hex, names, hsl(), color-mix() …) into plain numbers.
+    static let backgroundColorScript = """
+    (function() {
+      const value = getComputedStyle(document.documentElement).getPropertyValue('\(bgVariable)').trim();
+      if (!CSS.supports('color', value)) return null;
+      const canvas = document.createElement('canvas');
+      canvas.width = canvas.height = 1;
+      const context = canvas.getContext('2d');
+      context.fillStyle = value;
+      context.fillRect(0, 0, 1, 1);
+      return Array.from(context.getImageData(0, 0, 1, 1).data.slice(0, 3));
+    })();
+    """
+
+    /// Reads the note background colour from CSS and applies it to the containing NSPanel.
     /// This keeps the native title bar colour in sync with the WebView background theme.
     /// Also fires `onReadyForDisplay` the first time it completes so the window controller can
     /// safely fade in knowing both the WebView and the NSPanel background reflect the theme.
     private func fetchAndApplyPanelBackground() {
-        let js = "getComputedStyle(document.documentElement).getPropertyValue('\(Self.bgVariable)').trim()"
-        webView.evaluateJavaScript(js) { [weak self] result, _ in
+        webView.evaluateJavaScript(Self.backgroundColorScript) { [weak self] result, _ in
             Task { @MainActor [weak self] in
                 guard let self else { return }
-                if let colorStr = result as? String, !colorStr.isEmpty {
-                    if let color = NSColor(cssRGB: colorStr) {
-                        // The panel background covers the titlebar and shows through
-                        // the transparent document, so both are translucent to the
-                        // same, configured degree.
-                        self.window?.backgroundColor = color.withAlphaComponent(self.backgroundAlpha)
-                        self.setBodyPaintsBackground(false)
-                    } else {
-                        self.logger.warning("Could not parse \(Self.bgVariable, privacy: .public) value: \(colorStr, privacy: .public)")
-                        self.setBodyPaintsBackground(true)
-                    }
+                if let rgb = result as? [Double], rgb.count == 3 {
+                    // The panel background covers the titlebar and shows through
+                    // the transparent document, so both are translucent to the
+                    // same, configured degree.
+                    self.window?.backgroundColor = NSColor(
+                        red: rgb[0] / 255, green: rgb[1] / 255, blue: rgb[2] / 255, alpha: self.backgroundAlpha
+                    )
+                    self.setBodyPaintsBackground(false)
+                } else {
+                    self.logger.warning("\(Self.bgVariable, privacy: .public) is not a colour")
+                    self.setBodyPaintsBackground(true)
                 }
                 if !self.didNotifyReadyForDisplay {
                     self.didNotifyReadyForDisplay = true
                     self.onReadyForDisplay?()
                 }
+                WindowManager.shared.paperColorDidChange()
             }
         }
     }
@@ -455,8 +469,15 @@ final class NoteWebView: NSView {
         let escaped = Self.jsonString(text)
         lastSetContent = text
         webView.evaluateJavaScript("window.chirami.setContent(\(escaped));") { [weak self] _, error in
+            guard let self else { return }
             if let error {
-                self?.logger.error("setContent failed: \(error.localizedDescription, privacy: .public)")
+                self.logger.error("setContent failed: \(error.localizedDescription, privacy: .public)")
+                return
+            }
+            // An edit sent by the editor just before it received `text` has won
+            // in the model. Show it again so the screen matches the file.
+            if let latest = self.lastSetContent, latest != text {
+                self.evalSetContent(latest)
             }
         }
     }
@@ -748,29 +769,5 @@ struct NoteWebViewRepresentable: NSViewRepresentable {
             nsView.applyFolding(lines: foldedLines)
             model.pendingFoldedLines = nil
         }
-    }
-}
-
-// MARK: - NSColor CSS helpers
-
-private extension NSColor {
-    /// Parses a CSS `rgb(R, G, B)` or `rgba(R, G, B, A)` string into an NSColor.
-    convenience init?(cssRGB string: String) {
-        let s = string.trimmingCharacters(in: .whitespaces)
-        let inner: String
-        if s.hasPrefix("rgba(") && s.hasSuffix(")") {
-            inner = String(s.dropFirst(5).dropLast())
-        } else if s.hasPrefix("rgb(") && s.hasSuffix(")") {
-            inner = String(s.dropFirst(4).dropLast())
-        } else {
-            return nil
-        }
-        let parts = inner.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }
-        guard parts.count >= 3,
-              let r = Double(parts[0]),
-              let g = Double(parts[1]),
-              let b = Double(parts[2]) else { return nil }
-        let a = parts.count >= 4 ? (Double(parts[3]) ?? 1.0) : 1.0
-        self.init(red: r / 255, green: g / 255, blue: b / 255, alpha: a)
     }
 }

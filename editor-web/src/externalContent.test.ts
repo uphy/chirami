@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { history, undo } from "@codemirror/commands";
 import { EditorState, Transaction } from "@codemirror/state";
 import { externalContentTransaction } from "./externalContent";
 
@@ -44,5 +45,57 @@ describe("external content selection", () => {
     const tr = update("あいう\nかきく", "追加\r\nあいう\r\nかきく", 5);
     expect(tr.state.selection.main.head).toBe(8);
     expect(tr.state.doc.toString()).toBe("追加\nあいう\nかきく");
+  });
+});
+
+describe("undo after an external change", () => {
+  // Undo has to keep working on the text the external change did not touch.
+  function undoAfterExternal(before: string, edit: { from: number; to: number; insert?: string }): string {
+    let state = EditorState.create({ doc: before, extensions: [history()] });
+    const dispatch = (tr: Transaction) => { state = tr.state; };
+    dispatch(state.update({ changes: edit, userEvent: "input.indent" }));
+    dispatch(state.update(externalContentTransaction(state, state.doc.toString() + "- added elsewhere\n")));
+    undo({ state, dispatch });
+    return state.doc.toString();
+  }
+
+  it("restores a removed indentation in place", () => {
+    expect(undoAfterExternal("- a\n\t- b\n- c\n", { from: 4, to: 5 })).toBe("- a\n\t- b\n- c\n- added elsewhere\n");
+  });
+
+  it("undoes a replaced selection without moving the old text", () => {
+    let state = EditorState.create({ doc: "head\nold\ntail", selection: { anchor: 5, head: 8 }, extensions: [history()] });
+    const dispatch = (tr: Transaction) => { state = tr.state; };
+    dispatch(state.update(state.replaceSelection("new"), { userEvent: "input.paste" }));
+    dispatch(state.update(externalContentTransaction(state, "head\nnew\ntail\nadded")));
+    undo({ state, dispatch });
+    expect(state.doc.toString()).toBe("head\nold\ntail\nadded");
+  });
+
+  it("works between two places that changed, and on a single line", () => {
+    let state = EditorState.create({ doc: "- a\n- b\n- c", extensions: [history()] });
+    const dispatch = (tr: Transaction) => { state = tr.state; };
+    dispatch(state.update({ changes: { from: 4, insert: "\t" }, userEvent: "input.indent" }));
+    dispatch(state.update(externalContentTransaction(state, "- first\n- a!\n\t- b\n- c\n- last")));
+    undo({ state, dispatch });
+    expect(state.doc.toString()).toBe("- first\n- a!\n- b\n- c\n- last");
+
+    state = EditorState.create({ doc: "one", extensions: [history()] });
+    dispatch(state.update({ changes: { from: 0, insert: "x" }, userEvent: "input.type" }));
+    dispatch(state.update(externalContentTransaction(state, "above\nxone\nbelow")));
+    undo({ state, dispatch });
+    expect(state.doc.toString()).toBe("above\none\nbelow");
+  });
+
+  it("changes nothing for the same text, and never cuts an emoji in two", () => {
+    const state = EditorState.create({ doc: "a😀b" });
+    expect(state.update(externalContentTransaction(state, "a😀b")).docChanged).toBe(false);
+    const inserted: string[] = [];
+    state.update(externalContentTransaction(state, "a😁b")).changes.iterChanges((_a, _b, _c, _d, text) => inserted.push(text.toString()));
+    expect(inserted).toEqual(["😁"]);
+  });
+
+  it("removes an added indentation", () => {
+    expect(undoAfterExternal("- a\n- b\n- c\n", { from: 4, to: 4, insert: "\t" })).toBe("- a\n- b\n- c\n- added elsewhere\n");
   });
 });
