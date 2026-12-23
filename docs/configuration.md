@@ -96,7 +96,7 @@ Each entry in `notes` configures one Registered Note — a sticky note window ma
 | `mode` | string | `periodic` | no | Resolution mode for template-path notes (`path` containing `{...}`): `periodic` resolves to the current date; `stream` resolves to the lexicographically latest matching file. `stream` requires a `{...}` placeholder in the filename component, and the filename may additionally include one `*` wildcard. See [Stream Notes](advanced.md#stream-notes). |
 | `title` | string | filename | no | Window title shown in the title bar. |
 | `theme` | string | — | no | Theme name, applied to the note via the `data-chirami-theme` attribute. Built-in: `yellow`, `blue`, `green`, `pink`, `purple`, `gray`. Custom themes defined in `appearance.css_file` are also accepted. See [CSS Theming](css-theming.md). |
-| `transparency` | number | `0.9` | no | Window opacity (0.0–1.0). |
+| `transparency` | number | `0.9` | no | Opacity of the note background (0.0–1.0). What is behind the note is blurred; at `1.0` it is hidden, and at `0.0` the note has no background at all. Notes are always opaque while **Reduce transparency** is on in the macOS accessibility settings. |
 | `hotkeys` | array | `[]` | no | Hotkey bindings for this note. Registered Notes support `toggle` and `create`. |
 | `position` | string | `fixed` | no | `fixed` (remembers last position) or `cursor` (appears at mouse cursor). |
 | `always_on_top` | boolean | `true` | no | Whether the note window floats above all other windows. |

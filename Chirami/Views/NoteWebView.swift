@@ -415,37 +415,44 @@ final class NoteWebView: NSView {
         fetchAndApplyPanelBackground()
     }
 
-    /// Returns the note background as [red, green, blue] (0–255), or null when
-    /// `--chirami-bg` is not a colour. Painting it on a canvas turns every CSS
-    /// notation (hex, names, hsl(), color-mix() …) into plain numbers.
-    static let backgroundColorScript = """
+    /// Returns the note's paper and text colour as {paper, text}, each [red, green, blue]
+    /// (0–255) and missing when the variable is not a colour. Painting them on a canvas
+    /// turns every CSS notation (hex, names, hsl(), color-mix() …) into plain numbers,
+    /// and a translucent text colour into what it looks like on the paper.
+    static let noteColorsScript = """
     (function() {
-      const value = getComputedStyle(document.documentElement).getPropertyValue('\(bgVariable)').trim();
-      if (!CSS.supports('color', value)) return null;
+      const style = getComputedStyle(document.documentElement);
       const canvas = document.createElement('canvas');
       canvas.width = canvas.height = 1;
       const context = canvas.getContext('2d');
-      context.fillStyle = value;
-      context.fillRect(0, 0, 1, 1);
-      return Array.from(context.getImageData(0, 0, 1, 1).data.slice(0, 3));
+      const colors = {};
+      for (const [name, variable] of [['paper', '\(bgVariable)'], ['text', '\(textVariable)']]) {
+        const value = style.getPropertyValue(variable).trim();
+        if (!CSS.supports('color', value)) continue;
+        context.fillStyle = value;
+        context.fillRect(0, 0, 1, 1);
+        colors[name] = Array.from(context.getImageData(0, 0, 1, 1).data.slice(0, 3));
+      }
+      return colors;
     })();
     """
 
-    /// Reads the note background colour from CSS and applies it to the containing NSPanel.
-    /// This keeps the native title bar colour in sync with the WebView background theme.
+    /// Reads the note colours from CSS and applies them to the containing NSPanel.
+    /// This keeps the native title bar in sync with the WebView theme.
     /// Also fires `onReadyForDisplay` the first time it completes so the window controller can
     /// safely fade in knowing both the WebView and the NSPanel background reflect the theme.
     private func fetchAndApplyPanelBackground() {
-        webView.evaluateJavaScript(Self.backgroundColorScript) { [weak self] result, _ in
+        webView.evaluateJavaScript(Self.noteColorsScript) { [weak self] result, _ in
             Task { @MainActor [weak self] in
                 guard let self else { return }
-                if let rgb = result as? [Double], rgb.count == 3 {
+                let colors = (result as? [String: [Double]] ?? [:]).mapValues { rgb in
+                    NSColor(srgbRed: rgb[0] / 255, green: rgb[1] / 255, blue: rgb[2] / 255, alpha: 1)
+                }
+                if let paper = colors["paper"] {
                     // The panel background covers the titlebar and shows through
                     // the transparent document, so both are translucent to the
                     // same, configured degree.
-                    self.window?.backgroundColor = NSColor(
-                        red: rgb[0] / 255, green: rgb[1] / 255, blue: rgb[2] / 255, alpha: self.backgroundAlpha
-                    )
+                    (self.window as? NotePanel)?.setPaper(color: paper, text: colors["text"], opacity: self.backgroundAlpha)
                     self.setBodyPaintsBackground(false)
                 } else {
                     self.logger.warning("\(Self.bgVariable, privacy: .public) is not a colour")
@@ -503,6 +510,8 @@ final class NoteWebView: NSView {
 
     /// CSS custom property tracked by the Swift layer for NSPanel background sync.
     fileprivate static let bgVariable = "--chirami-bg"
+    /// The titlebar is drawn in this colour.
+    fileprivate static let textVariable = "--chirami-text"
 
     /// Font-size variable is owned by `setFontSize` (Cmd+/- runtime control);
     /// `applyVariablesDiff` must not overwrite it.
@@ -605,23 +614,23 @@ final class NoteWebView: NSView {
 
     private func applyVariablesDiff(new: [String: String]) {
         guard new != appliedVariables else { return }
-        var bgAffected = false
+        var panelAffected = false
         let old = appliedVariables
         // Removed keys
         for key in old.keys where new[key] == nil {
             // Skip font-size: `setFontSize` owns this slot at runtime.
             guard key != Self.fontSizeVariable else { continue }
             enqueueOrEval("document.documentElement.style.removeProperty(\(Self.jsonString(key)));")
-            if key == Self.bgVariable { bgAffected = true }
+            if key == Self.bgVariable || key == Self.textVariable { panelAffected = true }
         }
         // Added or changed keys
         for (key, value) in new where old[key] != value {
             guard key != Self.fontSizeVariable else { continue }
             enqueueOrEval("document.documentElement.style.setProperty(\(Self.jsonString(key)), \(Self.jsonString(value)));")
-            if key == Self.bgVariable { bgAffected = true }
+            if key == Self.bgVariable || key == Self.textVariable { panelAffected = true }
         }
         appliedVariables = new
-        if bgAffected && isReady { fetchAndApplyPanelBackground() }
+        if panelAffected && isReady { fetchAndApplyPanelBackground() }
     }
 
     private func applyUserCSSChange(path: String?) {
@@ -647,7 +656,7 @@ final class NoteWebView: NSView {
 
         appliedUserCSSContent = newContent
 
-        // Theme rules in user CSS may affect --chirami-bg; resync the panel background.
+        // Theme rules in user CSS may affect the note colours; resync the panel.
         if isReady { fetchAndApplyPanelBackground() }
     }
 
