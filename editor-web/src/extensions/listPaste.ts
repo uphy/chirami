@@ -4,6 +4,7 @@ import type { SyntaxNode } from "@lezer/common";
 import {
   columnAfter,
   contentOffset,
+  documentTree,
   ListLine,
   listLineAt,
   openPrefix,
@@ -317,6 +318,28 @@ function pasteOver(from: number, to: number, insert: string, suffix = ""): Trans
   };
 }
 
+/**
+ * `pasteOver` for a list. Right below "- a", Markdown reads "2. x" as more text
+ * of that item; only "1." starts a list there. An item below the paste that
+ * would get lost starts over at 1, as after Shift-Tab.
+ */
+function pasteListOver(state: EditorState, from: number, to: number, list: string, suffix = ""): TransactionSpec {
+  const paste = pasteOver(from, to, list, suffix);
+  // With a suffix, what is left of the last selected line becomes the line below.
+  const lastLine = state.doc.lineAt(to).number;
+  const below = suffix ? lastLine : lastLine + 1;
+  const item = below <= state.doc.lines ? quotedListLineAt(state, state.doc.line(below)) : null;
+  if (!item?.ordered) return paste;
+
+  const pasted = state.update({ changes: paste.changes, filter: false }).state;
+  const pastedTo = pasted.doc.lineAt(from + list.length + suffix.length).number;
+  const moved = pasted.doc.line(suffix ? pastedTo : pastedTo + 1);
+  if (quotedListLineAt(pasted, moved, documentTree(pasted))) return paste;
+  const mark = item.line.from + item.prefix.length + item.indent.length;
+  const restart = { from: mark, to: mark + item.marker.length, insert: "1" + item.marker.slice(-1) };
+  return { ...paste, changes: [{ from, to, insert: list + suffix }, restart] };
+}
+
 /** The line a paste starts on, and what it is part of. */
 interface Place {
   from: number;
@@ -409,20 +432,20 @@ export function listPasteTransaction(state: EditorState, pasted: string): Transa
   const lineAbove = line.number > 1 ? state.doc.line(line.number - 1) : null;
   if (item && from >= item.contentStart) {
     const atStart = state.sliceDoc(item.contentStart, from).trim() === "";
-    if (atStart) return pasteOver(line.from, lineEnd, renderBelow(lineAbove, item.indent));
-    if (after.trim() === "") return pasteOver(from, lineEnd, state.lineBreak + renderBelow(line, item.indent));
-    return pasteOver(from, to, render(item.indent).slice(lead.length + item.indent.length));
+    if (atStart) return pasteListOver(state, line.from, lineEnd, renderBelow(lineAbove, item.indent));
+    if (after.trim() === "") return pasteListOver(state, from, lineEnd, state.lineBreak + renderBelow(line, item.indent));
+    return pasteListOver(state, from, to, render(item.indent).slice(lead.length + item.indent.length));
   }
   if (item && item.contentStart >= line.to && from === to) {
-    return pasteOver(line.from, line.to, renderBelow(lineAbove, item.indent));
+    return pasteListOver(state, line.from, line.to, renderBelow(lineAbove, item.indent));
   }
   if (before.trim() !== "") return pasteAligned(state, place, text, "");
   // Whole lines: keep the line that follows on a line of its own.
   if (item && (wholeLines || (from === to && after !== ""))) {
-    return pasteOver(line.from, to, renderBelow(lineAbove, item.indent), state.lineBreak + (wholeLines ? "" : lead + before));
+    return pasteListOver(state, line.from, to, renderBelow(lineAbove, item.indent), state.lineBreak + (wholeLines ? "" : lead + before));
   }
   const suffix = after.trim() !== "" && text.endsWith("\n") ? state.lineBreak + (wholeLines ? "" : lead) : "";
-  return pasteOver(line.from, lineEnd, renderBelow(lineAbove, item ? item.indent : before), suffix);
+  return pasteListOver(state, line.from, lineEnd, renderBelow(lineAbove, item ? item.indent : before), suffix);
 }
 
 /** `lines` without `indent`, if they were copied together with it. */

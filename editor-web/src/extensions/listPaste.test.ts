@@ -153,6 +153,26 @@ describe("pasting a list: where it goes", () => {
   });
 });
 
+describe("pasting a list: the numbered item below", () => {
+  // Right below "- a", Markdown reads "2. q" as more text of that item.
+  it("stays an item below bullets, starting over at 1", () => {
+    expect(pasteList("1. p|\n2. q\n3. r", "- a\n  - b")).toBe("1. p\n- a\n\t- b\n1. q\n2. r");
+    expect(pasteList("1. |\n2. q", "- a")).toBe("- a\n1. q");
+    expect(pasteList("- p\n\t1. q\n\t2. |\n\t3. r\n\t\t- s", "- a")).toBe("- p\n\t1. q\n\t- a\n\t1. r\n\t\t- s");
+    expect(pasteList("> 1. p|\n> 2. q", "- a")).toBe("> 1. p\n> - a\n> 1. q");
+    expect(pasteList("1. p\n|2. q", "- a")).toBe("1. p\n- a\n1. q");
+    expect(pasteList("1. p|x\n2. q", "- a\n- b")).toBe("1. p- a\n- bx\n1. q");
+    expect(pasteList("1. p\n⟦2. q\n⟧3. r", "- a\n")).toBe("1. p\n- a\n1. r");
+  });
+
+  it("goes on counting when the list does", () => {
+    expect(pasteList("1. p|\n2. q", "1. a")).toBe("1. p\n2. a\n3. q");
+    expect(pasteList("1. p\n\t- |\n2. q", "- a")).toBe("1. p\n\t- a\n2. q");
+    expect(pasteList("1. p|\n\n2. q", "- a")).toBe("1. p\n- a\n\n2. q");
+    expect(pasteList("- p|\n- q", "- a")).toBe("- p\n- a\n- q");
+  });
+});
+
 describe("pasting into a quote", () => {
   it("puts the quote marks in front of every line", () => {
     expect(pasteList("> |", "x\ny\n\nz")).toBe("> x\n> y\n>\n> z");

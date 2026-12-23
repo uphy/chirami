@@ -139,7 +139,7 @@ Additional rules:
 - Code blocks become fenced code blocks, without the labels and buttons around them.
 - Non-breaking spaces from HTML become ordinary spaces. In front of and behind the markers of a pasted list they do so in plain text too, and an ideographic space (`　`) in front of a marker counts as two spaces.
 - A Markdown list is pasted with one tab per level, whatever its own indentation is. Two spaces are enough to nest, also under a numbered item. Blank lines between items are dropped, except between different lists. When the list was copied from its first marker on, so that the indentation of the first line is missing, the level of that line is worked out from the lines below it.
-- A Markdown list pasted into an empty list item (or at the end of one) goes to the level of that item, together with the paragraphs, code and quotes in it. Other text with several lines stays inside the item it is pasted into.
+- A Markdown list pasted into an empty list item (or at the end of one) goes to the level of that item, together with the paragraphs, code and quotes in it. A numbered item right below pasted bullets starts over at 1, because Markdown would read it as more text of the last bullet. Other text with several lines stays inside the item it is pasted into.
 - In a quote, every pasted line gets the `>` of the quote, and lists follow the same rules as outside. Text copied from a quote does not get its `>` twice.
 
 ## Karabiner-Elements Integration
