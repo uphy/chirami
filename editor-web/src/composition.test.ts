@@ -189,6 +189,17 @@ describe("during a composition", () => {
     expect(shown()).toBe("a *«word»* b\n");
   });
 
+  it("notices a missed end after a blur too", async () => {
+    open("|\n");
+    await compose("か");
+    view.contentDOM.blur();
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    window.chirami.focus();
+    view.contentDOM.dispatchEvent(new InputEvent("beforeinput", { inputType: "insertText", data: "x", bubbles: true }));
+    await settle();
+    expect(reported).toEqual([true, false]);
+  });
+
   it("tells the app when Escape belongs to the input method", async () => {
     open("|\n");
     const end = await compose("か");
