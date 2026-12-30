@@ -419,6 +419,21 @@ interface CompositionEdit {
  */
 const compositionEdit = ViewPlugin.fromClass(class {
   edit: CompositionEdit | null = null;
+  /** The last key went to the page, so what it types is not part of a composition. */
+  directKey = false;
+
+  // CodeMirror does not pass keys on while it sees a composition, so listen here.
+  private readonly onKeydown = (event: KeyboardEvent) => {
+    this.directKey = !event.isComposing && event.keyCode !== 229;
+  };
+
+  constructor(private readonly view: EditorView) {
+    view.contentDOM.addEventListener("keydown", this.onKeydown, true);
+  }
+
+  destroy(): void {
+    this.view.contentDOM.removeEventListener("keydown", this.onKeydown, true);
+  }
 
   update(update: ViewUpdate): void {
     const edit = this.edit;
@@ -440,6 +455,7 @@ const compositionEdit = ViewPlugin.fromClass(class {
     compositionstart(event, view) {
       // Table cells have an input of their own.
       if ((event.target as HTMLElement | null)?.closest?.(".cm-table-cell-input")) return;
+      this.directKey = false;
       const { state } = view;
       const { main } = state.selection;
       // The previous composition may still be waiting for main.ts. Go on with it
@@ -491,9 +507,11 @@ export function surroundAfterComposition(view: EditorView): TransactionSpec | nu
 export const surroundSelection = [
   compositionEdit,
   Prec.high(EditorView.inputHandler.of((view, from, to, text) => {
-    // The end of a composition can reach this handler after view.composing is
-    // off, so ask the plugin.
-    if (view.composing || view.plugin(compositionEdit)?.edit) return false;
+    // The last text of a composition can get here after view.composing is off,
+    // so ask the plugin too. Both stay on when the end was never reported; a
+    // key that did not go to the input method still surrounds then.
+    const composition = view.plugin(compositionEdit);
+    if ((view.composing || composition?.edit) && !composition?.directKey) return false;
     if (from === to) return false;
     if (text.length !== 1) return false;
 

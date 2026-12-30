@@ -66,6 +66,7 @@ function shown(): string {
 
 /** Types one character the way the page gets it when no input method is involved. */
 function typeKey(text: string): void {
+  view.contentDOM.dispatchEvent(new KeyboardEvent("keydown", { key: text, bubbles: true }));
   const { from, to } = view.state.selection.main;
   const insert = () => view.state.update(view.state.replaceSelection(text), { userEvent: "input.type" });
   if (!view.state.facet(EditorView.inputHandler).some((h) => h(view, from, to, text, insert))) view.dispatch(insert());
@@ -183,8 +184,6 @@ describe("during a composition", () => {
     open("a «word» b\n");
     await compose("*");
     view.contentDOM.dispatchEvent(new InputEvent("beforeinput", { inputType: "insertText", data: "*", bubbles: true }));
-    // CodeMirror does this by itself in WebKit.
-    (view as unknown as { inputState: { composing: number } }).inputState.composing = -1;
     await settle();
     expect(reported).toEqual([true, false]);
     expect(shown()).toBe("a *«word»* b\n");
@@ -421,6 +420,24 @@ describe("a marker over a selection", () => {
     undo(view);
     await settle();
     expect(shown()).toBe("a «word» b\n");
+  });
+
+  it.each([
+    ["at once", false],
+    ["after a blur", true],
+  ])("surrounds when typing although the end was never reported: %s", async (_name, blur) => {
+    open("|\n");
+    await compose("か");
+    if (blur) {
+      view.contentDOM.blur();
+      await new Promise((resolve) => setTimeout(resolve, 200));
+    }
+    open("a «word» b\n");
+    typeKey("*");
+    expect(shown()).toBe("a *«word»* b\n");
+    view.contentDOM.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true }));
+    await settle();
+    expect(shown()).toBe("a *«word»* b\n");
   });
 
   it("still surrounds when typing after a composition", async () => {

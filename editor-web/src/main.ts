@@ -108,10 +108,10 @@ view.contentDOM.addEventListener("compositionend", (e) => {
 // CodeMirror's own workaround ends the composition 20 ms later.
 view.contentDOM.addEventListener("beforeinput", (e) => {
   if (isFromTableCellInput(e)) return;
-  if (e.inputType !== "insertText" || compositionDepth === 0) return;
+  if (e.inputType !== "insertText" || !isCompositionActive()) return;
   window.clearTimeout(missedEndTimer);
   missedEndTimer = window.setTimeout(() => {
-    if (compositionDepth === 0 || view.composing) return;
+    if (view.composing) return;
     resetCompositionState();
     reportComposing(false);
   }, 30);
