@@ -698,7 +698,7 @@ extension NoteWebView {
             host?.savedScrollOffset = CGPoint(x: 0, y: offset)
         }
         onOpenLink = { url in
-            NSWorkspace.shared.open(url)
+            LinkOpener().open(url)
         }
         onOpenWikiLink = { [weak host] target in
             WikiLinkResolver.open(
