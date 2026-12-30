@@ -4,7 +4,7 @@ import { markdown } from "@codemirror/lang-markdown";
 import { yamlFrontmatter } from "@codemirror/lang-yaml";
 import { languages } from "@codemirror/language-data";
 import { search, searchKeymap, searchPanelOpen, closeSearchPanel } from "@codemirror/search";
-import { Compartment, EditorState, Prec } from "@codemirror/state";
+import { Compartment, EditorState, MapMode, Prec } from "@codemirror/state";
 import { EditorView, ViewUpdate, keymap, drawSelection, placeholder } from "@codemirror/view";
 import { externalContentTransaction } from "./externalContent";
 import { GFM } from "@lezer/markdown";
@@ -26,8 +26,11 @@ import {
   applyFoldingFromLines,
 } from "./extensions/foldMarkdown";
 import { foldedRanges } from "@codemirror/language";
+import { createSearchPanel, searchPanelKeymap } from "./extensions/searchPanel";
 import { smartPaste, plainPasteKeymap } from "./extensions/smartPaste";
-import { slashCommandExtension } from "./extensions/slashCommand";
+import { listIndentSteps } from "./extensions/listIndent";
+import { orderedListRenumber } from "./extensions/orderedListRenumber";
+import { closeSlashMenu, isSlashMenuOpen, slashCommandExtension } from "./extensions/slashCommand";
 import { foldGutterLineHover } from "./extensions/foldGutterHover";
 import { cursorRevealField, windowActiveField } from "./extensions/utils";
 import { postToSwift } from "./bridge";
@@ -73,6 +76,16 @@ export function createEditor(parent: HTMLElement, callbacks: EditorCallbacks): E
   // `searchPanelVisible` bridge message so NotePanel can route ESC to JS (close
   // the panel) instead of hiding the note window. Same pattern as `overlayVisible`.
   let searchPanelVisible = false;
+  // True while ESC has an in-editor job (close the slash menu, clear the
+  // selection). Mirrored to Swift via `editorEscapeActive` so NotePanel sends
+  // ESC to JS instead of hiding the note.
+  let escapeActive = false;
+  const syncEscapeActive = (state: EditorState) => {
+    const next = isSlashMenuOpen() || !state.selection.main.empty;
+    if (next === escapeActive) return;
+    escapeActive = next;
+    postToSwift({ type: "editorEscapeActive", active: next });
+  };
 
   const updateListener = EditorView.updateListener.of((update: ViewUpdate) => {
     if (update.docChanged) {
@@ -88,6 +101,7 @@ export function createEditor(parent: HTMLElement, callbacks: EditorCallbacks): E
       searchPanelVisible = nextSearchPanelVisible;
       postToSwift({ type: "searchPanelVisible", visible: searchPanelVisible });
     }
+    syncEscapeActive(update.state);
   });
 
   const scrollHandler = EditorView.domEventHandlers({
@@ -131,9 +145,11 @@ export function createEditor(parent: HTMLElement, callbacks: EditorCallbacks): E
     doc: "",
     extensions: [
       history(),
-      search(),
-      // Japanese labels for the CodeMirror search/replace panel. Keys match the
-      // phrase strings the search extension passes to `state.phrase(...)`.
+      search({ createPanel: createSearchPanel }),
+      searchPanelKeymap,
+      // Japanese labels for the search/replace panel. Keys match the phrase
+      // strings that searchPanel.ts and the search extension pass to
+      // `state.phrase(...)`.
       EditorState.phrases.of({
         Find: "検索",
         Replace: "置換",
@@ -146,6 +162,8 @@ export function createEditor(parent: HTMLElement, callbacks: EditorCallbacks): E
         replace: "置換",
         "replace all": "すべて置換",
         close: "閉じる",
+        "Search options": "検索の条件",
+        "Replace and search options": "置換と検索の条件",
       }),
       indentUnit.of("\t"),
       EditorState.tabSize.of(3),
@@ -215,6 +233,8 @@ export function createEditor(parent: HTMLElement, callbacks: EditorCallbacks): E
       frontmatterExtension,
       slashCommandExtension,
       smartPaste,
+      orderedListRenumber,
+      listIndentSteps,
       updateListener,
       scrollHandler,
       EditorView.contentAttributes.of({
@@ -236,6 +256,18 @@ export function createEditor(parent: HTMLElement, callbacks: EditorCallbacks): E
   // interfering with that flow.
   document.addEventListener("keydown", (e) => {
     if (e.key !== "Escape") return;
+    if (closeSlashMenu()) {
+      syncEscapeActive(view.state);
+      e.preventDefault();
+      return;
+    }
+    // ESC with a selection only clears it (Ctrl-G never reaches the editor
+    // under Karabiner's Emacs rules); the next ESC hides the note.
+    if (!view.state.selection.main.empty && !searchPanelOpen(view.state)) {
+      view.dispatch({ selection: { anchor: view.state.selection.main.head }, userEvent: "select" });
+      e.preventDefault();
+      return;
+    }
     if (!searchPanelOpen(view.state)) return;
     closeSearchPanel(view);
     e.preventDefault();
@@ -255,22 +287,16 @@ export function closeSearch(view: EditorView) {
 }
 
 export function setEditorContent(view: EditorView, text: string) {
-  // Preserve fold state across document replacement.
-  // Replacing the entire document invalidates all fold ranges in CodeMirror,
-  // so we save the folded line numbers and reapply them after the dispatch.
-  const ranges = foldedRanges(view.state);
-  const foldedLineNumbers: number[] = [];
-  if (ranges.size > 0) {
-    ranges.between(0, view.state.doc.length, (from) => {
-      foldedLineNumbers.push(view.state.doc.lineAt(from).number);
-    });
-  }
-
-  view.dispatch(externalContentTransaction(view.state, text));
-
-  if (foldedLineNumbers.length > 0) {
-    applyFoldingFromLines(view, foldedLineNumbers);
-  }
+  const tr = view.state.update(externalContentTransaction(view.state, text));
+  const foldedLines: number[] = [];
+  foldedRanges(view.state).between(0, view.state.doc.length, (from) => {
+    // A fold starts at the end of its first line. Drop it when that line is gone.
+    const start = tr.changes.mapPos(from, -1, MapMode.TrackDel);
+    if (start !== null) foldedLines.push(tr.newDoc.lineAt(start).number);
+  });
+  view.dispatch(tr);
+  // The folded part can have gained or lost lines, so fold it again.
+  applyFoldingFromLines(view, foldedLines);
 }
 
 export function setEditorReadOnly(view: EditorView, readOnly: boolean) {

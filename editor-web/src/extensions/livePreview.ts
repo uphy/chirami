@@ -1,5 +1,5 @@
 import { foldedRanges, syntaxTree } from "@codemirror/language";
-import { Range } from "@codemirror/state";
+import { Range, type EditorState } from "@codemirror/state";
 import {
   Decoration,
   DecorationSet,
@@ -8,15 +8,17 @@ import {
   ViewUpdate,
   WidgetType,
 } from "@codemirror/view";
+import type { SyntaxNode } from "@lezer/common";
 import { INLINE_FORMAT_MARK_NODES, INLINE_LINK_MARK_NODES, isStandaloneURLNode } from "./inlineMarkdown";
 import { cursorInSpan, cursorLineNumber, nodeContainsCursorLine, parseCodeBlockInfo, shouldRebuild } from "./utils";
 
 // Markdown syntax marks to hide on non-cursor lines.
 // ListMark ("-", "*", "+") is handled separately below with bullet replacement.
 // HeaderMark ("# ") is handled separately below to also hide the trailing space.
-// Marks that go raw whenever cursor is anywhere inside the enclosing construct.
-// EmphasisMark/CodeMark/StrikethroughMark: opening+closing fence go raw together.
-// CodeInfo: language tag is shown whenever cursor is inside the fenced code block.
+// Marks that go raw whenever cursor is anywhere inside the enclosing construct:
+// opening+closing EmphasisMark/CodeMark/StrikethroughMark go raw together.
+// The fences of a code block (CodeMark, CodeInfo) go raw one line at a time instead,
+// see hiddenFenceLines.
 const PARENT_SPAN_MARKS = new Set([...INLINE_FORMAT_MARK_NODES, "CodeInfo"]);
 
 // Link/Image marks are handled as a group using the parent node span,
@@ -24,6 +26,17 @@ const PARENT_SPAN_MARKS = new Set([...INLINE_FORMAT_MARK_NODES, "CodeInfo"]);
 const LINK_MARK_NODES = INLINE_LINK_MARK_NODES;
 
 const HIDDEN_DECORATION = Decoration.replace({ inclusive: false });
+
+/**
+ * End of a hidden "#" or ">" mark together with the space after it. The parser
+ * leaves the space out of the mark. Left visible, it shifts the first line of
+ * the text to the right.
+ */
+function endWithSpace(state: EditorState, markEnd: number): number {
+  const after = state.sliceDoc(markEnd, markEnd + 1);
+  return after === " " || after === "\t" ? markEnd + 1 : markEnd;
+}
+
 const CLICKABLE_LINK = Decoration.mark({ class: "cm-clickable-link" });
 // Fixed-width box around an ordered list marker ("1. "). Width comes from
 // --list-gutter on the line, set alongside the cm-list-item decoration.
@@ -35,18 +48,22 @@ const ORDERED_MARK_RE = /^\d{1,9}[.)](?=[ \t])/;
 const TASK_MARK_RE   = /^ \[([ xX])\](?=[ \t])/;
 const HEADING_NODE_RE = /^(ATXHeading|SetextHeading)[1-6]$/;
 const BQ_PREFIX_RE   = /^(>\s?)+/;
-const GUTTER_EM      = 1.0;
-// Task items use a wider gutter: 16px checkbox + ~10px gap (design gap: 10).
-// At 13px font: 1.9em ≈ 24.7px → ~8.7px gap. At 14px: 1.9em = 26.6px → ~10.6px gap.
-const TASK_GUTTER_EM = 1.9;
+// Room for the marker of a list item: a 16px checkbox and a gap. Bullets and
+// numbers get the same, so that all items of a level start at the same place.
+const MARKER_GUTTER = "calc(16px + 0.6em)";
+// Extra indentation per nesting level.
+const LEVEL_INDENT_EM = 1.5;
+
+/** The widget each checkbox element shows at the moment, see CheckboxWidget.updateDOM. */
+const shownCheckbox = new WeakMap<HTMLElement, CheckboxWidget>();
 
 // Using an inline-block span (same as BulletWidget) ensures the widget occupies
-// exactly TASK_GUTTER_EM regardless of the checkbox's pixel size, so wrapped
-// lines align with text start.
+// exactly the gutter regardless of the checkbox's pixel size, so wrapped lines
+// align with text start.
 class CheckboxWidget extends WidgetType {
   constructor(
-    private checked: boolean,
-    private innerPos: number,
+    readonly checked: boolean,
+    readonly innerPos: number,
   ) {
     super();
   }
@@ -58,7 +75,7 @@ class CheckboxWidget extends WidgetType {
   toDOM(view: EditorView): HTMLElement {
     const span = document.createElement("span");
     span.className = "cm-checkbox-gutter";
-    span.style.width = `${TASK_GUTTER_EM}em`;
+    shownCheckbox.set(span, this);
 
     const input = document.createElement("input");
     input.type = "checkbox";
@@ -75,13 +92,26 @@ class CheckboxWidget extends WidgetType {
     // suppresses CM's own cursor-placement logic for this widget entirely).
     span.addEventListener("mousedown", (e) => {
       e.preventDefault();
-      const nextChar = this.checked ? " " : "x";
+      const { checked, innerPos } = shownCheckbox.get(span) ?? this;
       view.dispatch({
-        changes: { from: this.innerPos, to: this.innerPos + 1, insert: nextChar },
+        changes: { from: innerPos, to: innerPos + 1, insert: checked ? " " : "x" },
       });
     });
+    // The element stays in place, so the click that follows would toggle it once
+    // more. Cancelled, the checkbox keeps the state from before the click event.
+    span.addEventListener("click", (e) => e.preventDefault());
 
     return span;
+  }
+
+  // Keeps the element when the item is checked or unchecked, so that CSS can
+  // animate the change. A new element would appear in its final state.
+  updateDOM(dom: HTMLElement): boolean {
+    const input = dom.querySelector("input");
+    if (!input) return false;
+    input.checked = this.checked;
+    shownCheckbox.set(dom, this);
+    return true;
   }
 
   ignoreEvent(): boolean {
@@ -92,19 +122,16 @@ class CheckboxWidget extends WidgetType {
 }
 
 // Replaces the leading prefix (whitespace + "- " + trailing space) of a list
-// item with an inline-block bullet widget. The widget width equals the total
-// indent so text flows naturally after it, and cursor positions are natural.
+// item with an inline-block bullet widget as wide as the marker gutter, so text
+// flows naturally after it, and cursor positions are natural.
 class BulletWidget extends WidgetType {
-  constructor(private widthEm: number) { super(); }
-
-  eq(other: BulletWidget): boolean {
-    return other.widthEm === this.widthEm;
+  eq(): boolean {
+    return true;
   }
 
   toDOM(): HTMLElement {
     const span = document.createElement("span");
     span.className = "cm-bullet-widget";
-    span.style.width = `${this.widthEm}em`;
     span.textContent = "•";
     return span;
   }
@@ -113,11 +140,7 @@ class BulletWidget extends WidgetType {
 }
 const HR_DECORATION = Decoration.mark({ class: "chirami-hr" });
 
-const CODE_BLOCK_LINE       = Decoration.line({ class: "cm-code-block-line" });
-const CODE_BLOCK_LINE_FIRST = Decoration.line({ class: "cm-code-block-line cm-code-block-first" });
-const CODE_BLOCK_LINE_LAST  = Decoration.line({ class: "cm-code-block-line cm-code-block-last" });
-const CODE_BLOCK_LINE_ONLY  = Decoration.line({ class: "cm-code-block-line cm-code-block-first cm-code-block-last" });
-const QUOTE_LINE            = Decoration.line({ class: "cm-quote" });
+const QUOTE_LINE    = Decoration.line({ class: "cm-quote" });
 
 type FoldRange = { from: number; to: number };
 
@@ -127,6 +150,31 @@ function isInFoldedContent(pos: number, ranges: readonly FoldRange[]): boolean {
     if (pos <= range.to) return true;
   }
   return false;
+}
+
+/**
+ * Numbers of the lines of a code block that hold nothing but a hidden "```".
+ * They are drawn as the padding of the block instead of as empty rows, and get
+ * their height back when the cursor is on them. If they did so for a cursor
+ * anywhere in the block, the code would move away under a click, and the
+ * slightest move of the mouse before the button is released would select text.
+ */
+function hiddenFenceLines(
+  state: EditorState,
+  code: SyntaxNode,
+  cursorLine: number,
+  folds: readonly FoldRange[],
+): Set<number> {
+  const lines = new Set<number>();
+  for (const mark of code.getChildren("CodeMark")) {
+    const line = state.doc.lineAt(mark.from);
+    // In "- ```" the line also shows the marker of the list item.
+    const sharesLine = !/^[\s>]*$/.test(state.sliceDoc(line.from, mark.from));
+    // The first line of a folded block shows the "…" that unfolds it.
+    const folded = folds.some((fold) => fold.from === line.to);
+    if (!sharesLine && !folded && line.number !== cursorLine) lines.add(line.number);
+  }
+  return lines;
 }
 
 // Obsidian callout: map type → color category
@@ -308,6 +356,7 @@ class LivePreviewPlugin {
 
             const fullStart = view.state.doc.lineAt(node.from).number;
             const fullEnd   = view.state.doc.lineAt(node.to).number;
+            const fenceLines = hiddenFenceLines(view.state, node.node, cursorLine, hiddenRanges);
             const visStart  = view.state.doc.lineAt(Math.max(node.from, from)).number;
             const visEnd    = view.state.doc.lineAt(Math.min(node.to, to)).number;
             for (let lineNum = visStart; lineNum <= visEnd; lineNum++) {
@@ -315,14 +364,11 @@ class LivePreviewPlugin {
               if (isInFoldedContent(line.from, hiddenRanges)) continue;
               if (!processedCodeLines.has(line.from)) {
                 processedCodeLines.add(line.from);
-                const isFirst = lineNum === fullStart;
-                const isLast  = lineNum === fullEnd;
-                const deco =
-                  isFirst && isLast ? CODE_BLOCK_LINE_ONLY :
-                  isFirst           ? CODE_BLOCK_LINE_FIRST :
-                  isLast            ? CODE_BLOCK_LINE_LAST  :
-                                      CODE_BLOCK_LINE;
-                decorations.push(deco.range(line.from));
+                const classes = ["cm-code-block-line"];
+                if (lineNum === fullStart) classes.push("cm-code-block-first");
+                if (lineNum === fullEnd) classes.push("cm-code-block-last");
+                if (fenceLines.has(lineNum)) classes.push("cm-code-fence-hidden");
+                decorations.push(Decoration.line({ class: classes.join(" ") }).range(line.from));
               }
             }
             return; // Continue into children so CodeMark is still processed
@@ -345,14 +391,7 @@ class LivePreviewPlugin {
             const hSpanFrom = headingParent?.from ?? node.from;
             const hSpanTo   = headingParent?.to   ?? node.to;
             if (cursorInSpan(cursorPos, hSpanFrom, hSpanTo)) return;
-            // Also hide the trailing space after "#" so the heading text aligns
-            // with the paragraph left edge. The Lezer Markdown parser stores
-            // HeaderMark as only the "#" characters (without the space), so the
-            // space would otherwise remain visible with the enlarged heading
-            // font-size, causing the text to appear shifted right.
-            const charAfter = view.state.sliceDoc(node.to, node.to + 1);
-            const end = (charAfter === " " || charAfter === "\t") ? node.to + 1 : node.to;
-            decorations.push(HIDDEN_DECORATION.range(node.from, end));
+            decorations.push(HIDDEN_DECORATION.range(node.from, endWithSpace(view.state, node.to)));
             return;
           }
 
@@ -362,49 +401,49 @@ class LivePreviewPlugin {
             if (firstVisitForLine) {
               processedListLineStarts.add(itemLine.from);
             }
-            // node.from points to the list marker character ('-', '*', '+').
-            // Any leading indent spaces come before node.from on the same line.
-            const nodeOffset = node.from - itemLine.from;
+            // Use the marker, not node.from: an item indented further than its
+            // parent's text (e.g. four spaces under "- ") starts at the parent's
+            // content column, with the rest of its indent inside the node.
+            const markFrom = node.node.getChild("ListMark")?.from ?? node.from;
+            const markOffset = markFrom - itemLine.from;
             const lineText = itemLine.text;
-            const textFromNode = lineText.slice(nodeOffset);
-            const match = LIST_MARK_RE.exec(textFromNode);
-            const orderedMatch = match ? null : ORDERED_MARK_RE.exec(textFromNode);
+            const textFromMark = lineText.slice(markOffset);
+            const match = LIST_MARK_RE.exec(textFromMark);
+            const orderedMatch = match ? null : ORDERED_MARK_RE.exec(textFromMark);
             if (!match && !orderedMatch) return;
 
-            const afterMark = textFromNode.slice(1);
+            const afterMark = textFromMark.slice(1);
             const taskMatch = match ? TASK_MARK_RE.exec(afterMark) : null;
 
             const onCursorLine = itemLine.number === cursorLine;
-            const tabSize = view.state.tabSize;
 
-            // Compute depth from indent spaces before node.from, excluding any
-            // blockquote prefix (">" + optional space) at the start of the line.
-            const charsBeforeMarker = lineText.slice(0, nodeOffset);
-            const bqPrefixMatch = BQ_PREFIX_RE.exec(charsBeforeMarker);
-            const bqPrefixLen = bqPrefixMatch ? bqPrefixMatch[0].length : 0;
-            const indentText = charsBeforeMarker.slice(bqPrefixLen);
-            let depth = 0;
-            for (const c of indentText) depth += c === "\t" ? tabSize : 1;
+            // Indent by nesting level, not by the whitespace in the file: siblings
+            // written with a tab, two spaces or four spaces must line up.
+            let level = 0;
+            for (let p = node.node.parent; p; p = p.parent) {
+              if (p.name === "ListItem") level++;
+            }
 
-            const effectiveGutterEm = taskMatch ? TASK_GUTTER_EM : GUTTER_EM;
-            // Bullets/tasks replace the marker with a fixed-width widget, so the
-            // gutter is a constant em value. Ordered items keep their number
-            // visible, so the gutter is sized in `ch` to the marker's own width
-            // ("10." needs more room than "1.").
+            // The indent before the marker, after any blockquote prefix
+            // (">" + optional space), is hidden below.
+            const bqPrefixLen = BQ_PREFIX_RE.exec(lineText.slice(0, markOffset))?.[0].length ?? 0;
+
+            // Ordered items keep their number visible, so a long one ("10.")
+            // needs more room than the other markers.
             const gutter = orderedMatch
-              ? `${orderedMatch[0].length + 1}ch`
-              : `${effectiveGutterEm}em`;
-            const totalIndent = `calc(${depth * 0.5}em + ${gutter})`;
+              ? `max(${MARKER_GUTTER}, ${orderedMatch[0].length}ch + 0.25em)`
+              : MARKER_GUTTER;
+            const totalIndent = `calc(${level * LEVEL_INDENT_EM}em + ${gutter})`;
 
-            // Use node.from (not itemLine.from) as the base so positions are correct
+            // Use markFrom (not itemLine.from) as the base so positions are correct
             // both inside and outside blockquotes.
             let prefixTo: number;
             if (taskMatch) {
-              prefixTo = node.from + 1 + taskMatch[0].length + 1;
+              prefixTo = markFrom + 1 + taskMatch[0].length + 1;
             } else if (orderedMatch) {
-              prefixTo = node.from + orderedMatch[0].length + 1;
+              prefixTo = markFrom + orderedMatch[0].length + 1;
             } else {
-              prefixTo = node.from + 2;
+              prefixTo = markFrom + 2;
             }
 
             // Cursor lines: --list-gutter = the full indent so the raw prefix starts at 0
@@ -425,8 +464,8 @@ class LivePreviewPlugin {
               // This keeps the bullet/checkbox widget visually at the correct indent
               // while padding-left controls the wrap-line alignment.
               const indentStartPos = itemLine.from + bqPrefixLen;
-              if (indentStartPos < node.from) {
-                decorations.push(HIDDEN_DECORATION.range(indentStartPos, node.from));
+              if (indentStartPos < markFrom) {
+                decorations.push(HIDDEN_DECORATION.range(indentStartPos, markFrom));
               }
 
               if (taskMatch) {
@@ -434,11 +473,11 @@ class LivePreviewPlugin {
                 if (checked) {
                   decorations.push(Decoration.line({ class: "cm-task-checked" }).range(itemLine.from));
                 }
-                const innerPos = node.from + 3; // skip '-', ' ', '[' to reach checkbox char
+                const innerPos = markFrom + 3; // skip '-', ' ', '[' to reach checkbox char
                 // Keep the task prefix boundary at contentStart so Enter -> Tab on
                 // empty task items leaves the caret after "- [ ] " rather than
                 // snapping before the rendered checkbox widget.
-                decorations.push(HIDDEN_DECORATION.range(node.from, prefixTo));
+                decorations.push(HIDDEN_DECORATION.range(markFrom, prefixTo));
                 decorations.push(
                   Decoration.widget({ widget: new CheckboxWidget(checked, innerPos), side: -1 })
                     .range(prefixTo)
@@ -447,12 +486,12 @@ class LivePreviewPlugin {
                 // Keep the number as text, but box it into exactly one gutter
                 // width so wrapped lines line up with the item text.
                 decorations.push(
-                  ORDERED_MARKER.range(node.from, prefixTo)
+                  ORDERED_MARKER.range(markFrom, prefixTo)
                 );
               } else {
                 decorations.push(
-                  Decoration.replace({ widget: new BulletWidget(GUTTER_EM) })
-                    .range(node.from, prefixTo)
+                  Decoration.replace({ widget: new BulletWidget() })
+                    .range(markFrom, prefixTo)
                 );
               }
             }
@@ -497,6 +536,11 @@ class LivePreviewPlugin {
 
           if (PARENT_SPAN_MARKS.has(node.name)) {
             const parent = node.node.parent;
+            if (parent?.name === "FencedCode") {
+              if (view.state.doc.lineAt(node.from).number === cursorLine) return;
+              decorations.push(HIDDEN_DECORATION.range(node.from, node.to));
+              return;
+            }
             const spanFrom = parent?.from ?? node.from;
             const spanTo   = parent?.to   ?? node.to;
             if (cursorInSpan(cursorPos, spanFrom, spanTo)) return;
@@ -516,7 +560,7 @@ class LivePreviewPlugin {
             const lineStart = view.state.doc.lineAt(node.from).from;
             if (calloutReplacedLineStarts.has(lineStart)) return;
             if (nodeContainsCursorLine(view, node.from, node.to, cursorLine)) return;
-            decorations.push(HIDDEN_DECORATION.range(node.from, node.to));
+            decorations.push(HIDDEN_DECORATION.range(node.from, endWithSpace(view.state, node.to)));
           }
         },
       });
