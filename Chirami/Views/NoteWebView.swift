@@ -10,6 +10,7 @@ import os
 final class NoteWebView: NSView {
     private let webView: WKWebView
     private let bridge: NoteWebViewBridge
+    private let navigationGuard = EditorNavigationGuard()
     private let logger = Logger(subsystem: "io.github.uphy.Chirami", category: "NoteWebView")
 
     private var pendingContent: String?
@@ -222,7 +223,7 @@ final class NoteWebView: NSView {
             logger.error("editor/index.html not found in bundle")
             return
         }
-        webView.loadFileURL(url, allowingReadAccessTo: url.deletingLastPathComponent())
+        navigationGuard.load(url, in: webView)
     }
 
     func focus() {

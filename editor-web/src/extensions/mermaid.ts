@@ -6,6 +6,7 @@ import {
   EditorView,
   WidgetType,
 } from "@codemirror/view";
+import { handleDiagramClick } from "./diagramLinks";
 import { type ResolvedTheme, drawDiagram } from "./mermaidRenderer";
 import { CodeBlockSizeOptions, applySizeOptions, cursorLineFromState, makeDecorationField, parseCodeBlockInfo, sizeOptionsEq } from "./utils";
 
@@ -211,6 +212,7 @@ class MermaidWidget extends WidgetType {
     const container = document.createElement("div");
     container.className = "cm-mermaid-container";
     applySizeOptions(container, this.sizeOptions);
+    container.addEventListener("click", handleDiagramClick);
     wrap.appendChild(container);
 
     const sourceBtn = document.createElement("button");

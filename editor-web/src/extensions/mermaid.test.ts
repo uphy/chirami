@@ -168,6 +168,39 @@ describe("in a note", () => {
     await vi.waitFor(() => expect(dom.querySelector(".cm-mermaid-container svg")).not.toBeNull());
   });
 
+  describe("a click on a link", () => {
+    /** Clicks all links of a diagram; returns what they open, and how many stay in the editor. */
+    async function clickLinks(code: string) {
+      const opened: string[] = [];
+      window.webkit = {
+        messageHandlers: { chirami: { postMessage: (m) => { if (m.type === "openLink") opened.push(m.url); } } },
+      };
+      const dom = open(code);
+      await vi.waitFor(() => expect(dom.querySelector(".cm-mermaid-container svg")).not.toBeNull());
+      const links = Array.from(dom.querySelectorAll(".cm-mermaid-container a"));
+      const kept = links.filter(
+        (link) => !(link.querySelector("text, tspan, rect") ?? link).dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true })),
+      );
+      return { opened, links: links.length, kept: kept.length };
+    }
+
+    it.each([
+      ["a node", 'flowchart LR\n A --> B\n click A "https://example.com/"'],
+      ["a node with a target", 'flowchart LR\n A --> B\n click A "https://example.com/" _blank'],
+      ["HTML in a label", "flowchart LR\n A[\"<a href='https://example.com/'>x</a>\"] --> B"],
+      ["Markdown in a label", 'flowchart LR\n A["`[x](https://example.com/)`"] --> B'],
+      ["a class", 'classDiagram\n class A\n click A href "https://example.com/"'],
+    ])("opens it once, outside the editor: %s", async (_name, code) => {
+      expect(await clickLinks(code)).toEqual({ opened: ["https://example.com/"], links: 1, kept: 1 });
+    });
+
+    it.each(["javascript:alert(1)", "file:///etc/hosts", "other.md"])("does not open %s", async (url) => {
+      const { opened, links, kept } = await clickLinks(`flowchart LR\n A --> B\n click A "${url}"`);
+      expect(opened).toEqual([]);
+      expect(kept).toBe(links);
+    });
+  });
+
   it("draws the diagram again in the colors of another theme", async () => {
     // jsdom does not work out the value of a custom property.
     const colors: Record<string, string> = {};
