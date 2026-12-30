@@ -1,6 +1,7 @@
 import { GFM, parser } from "@lezer/markdown";
 import type { SyntaxNode } from "@lezer/common";
 import { Highlight } from "./highlight";
+import { urlOfNode } from "./linkDestination";
 import { WikiLink, wikiLinkDisplayText } from "./wikilink";
 
 export const INLINE_FORMAT_MARK_NODES = new Set([
@@ -57,11 +58,11 @@ function renderInlineNode(node: SyntaxNode, text: string): Node | null {
   }
 
   if (isStandaloneURLNode(node)) {
-    const href = text.slice(node.from, node.to);
+    const source = text.slice(node.from, node.to);
     const link = document.createElement("a");
-    link.href = href;
+    link.href = urlOfNode(node, source);
     link.className = "cm-clickable-link tok-link";
-    link.textContent = href;
+    link.textContent = source;
     return link;
   }
 
@@ -136,7 +137,7 @@ function wrapInlineNode(tagName: "strong" | "em" | "del" | "code" | "mark", node
 function extractLinkHref(node: SyntaxNode, text: string): string | null {
   for (let child = node.firstChild; child; child = child.nextSibling) {
     if (child.name === "URL") {
-      return text.slice(child.from, child.to);
+      return urlOfNode(child, text.slice(child.from, child.to));
     }
   }
 
