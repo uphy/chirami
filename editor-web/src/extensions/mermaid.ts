@@ -138,21 +138,25 @@ function syncNoteTheme(): boolean {
 }
 
 /** Live diagram containers, re-rendered when the theme changes. */
-const liveDiagrams = new Map<HTMLElement, { code: string; view: EditorView }>();
+const liveDiagrams = new Map<HTMLElement, { code: string; view: EditorView; drawing?: string }>();
 
 function renderDiagram(container: HTMLElement, code: string, view: EditorView): void {
   syncNoteTheme();
   // mermaid.render() requires a unique id for internal element creation
   const id = `mermaid-widget-${crypto.randomUUID()}`;
+  // Drawings may finish in another order than they started. Only the last one counts.
+  const live = liveDiagrams.get(container);
+  if (live) live.drawing = id;
+  const isCurrent = () => liveDiagrams.get(container)?.drawing === id;
   drawDiagram(id, code, noteTheme, view.contentDOM.clientWidth)
     .then(({ svg }) => {
-      if (container.isConnected || liveDiagrams.has(container)) {
+      if (isCurrent()) {
         container.innerHTML = svg;
         view.requestMeasure();
       }
     })
     .catch((err: Error) => {
-      if (container.isConnected || liveDiagrams.has(container)) {
+      if (isCurrent()) {
         container.textContent = err.message;
         container.className = "cm-mermaid-error";
         view.requestMeasure();

@@ -1,3 +1,4 @@
+import type { ExtensionPlugin } from "@mermaid-js/core";
 import { handDrawn } from "@mermaid-js/plugin-hand-drawn";
 import { math } from "@mermaid-js/plugin-math";
 import mermaid, { type InitializeConfig } from "mermaid";
@@ -15,8 +16,8 @@ export interface ResolvedTheme {
   fontFamily: string;
 }
 
-// Names of the layouts registered below.
-const SUBGRAPH_LAYOUT = "chirami-subgraphs";
+// Names of layouts. Mermaid 11 used "dagre" for charts, also when a diagram asked for "elk".
+const SUBGRAPH_LAYOUT = "dagre";
 const MINDMAP_LAYOUT = "chirami-mindmap";
 
 /** The settings every diagram starts from. A diagram's own config wins over them. */
@@ -68,24 +69,33 @@ export function renderConfig(availableWidth: number): InitializeConfig {
 }
 
 /**
- * Removes Font Awesome icons. The editor does not have that font, and Mermaid
+ * Leaves out Font Awesome icons. The editor does not have that font, and Mermaid
  * shows an icon it cannot draw as the text the user typed, such as "fa:fa-car".
  */
-export function withoutIcons(code: string): string {
-  if (!/^\s*(?:flowchart|graph|mindmap)\b/m.test(code)) return code;
-  // The lines stay, so that an error still names the right one. A label of
-  // nothing but an icon turns into a space, because it must not be empty.
-  return code
-    .replace(/^[ \t]*::icon\([^)\n]*\)[ \t]*$/gm, "")
-    .replace(/\bfa[bklrs]?:fa-[\w-]+[ \t]*(?=[\])}"|/\\]|$)/gm, "\u00a0")
-    .replace(/\bfa[bklrs]?:fa-[\w-]+[ \t]*/g, "");
+const withoutIcons: ExtensionPlugin = {
+  kind: "extension",
+  id: "chirami-without-icons",
+  inline: [
+    {
+      pattern: /fa[bdklrs]?:fa-[\w-]+ ?/,
+      box: (_source, { font }) => ({ width: 0, height: font.size, baseline: font.size, node: { tag: "g" } }),
+    },
+  ],
+};
+
+/** Removes the icons of a mindmap, which would leave an empty space in the item. */
+function withoutMindmapIcons(code: string): string {
+  // The lines stay, so that an error still names the right one.
+  return /^\s*mindmap\b/m.test(code) ? code.replace(/^[ \t]*::icon\([^)\n]*\)[ \t]*$/gm, "") : code;
 }
 
 void mermaid.registerPlugins([
   math,
   handDrawn,
+  withoutIcons,
   [
     { kind: "layout", name: SUBGRAPH_LAYOUT, loader: async () => subgraphLayout },
+    { kind: "layout", name: "elk", loader: async () => subgraphLayout },
     { kind: "layout", name: MINDMAP_LAYOUT, loader: async () => (await import("./mermaidMindmapLayout")).mindmapLayout },
   ],
 ]);
@@ -106,5 +116,5 @@ export function drawDiagram(
     mermaid.initialize(mermaidConfig(theme));
     appliedTheme = theme;
   }
-  return mermaid.render(id, withoutIcons(code), { config: renderConfig(availableWidth) });
+  return mermaid.render(id, withoutMindmapIcons(code), { config: renderConfig(availableWidth) });
 }

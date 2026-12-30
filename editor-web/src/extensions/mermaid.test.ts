@@ -7,7 +7,7 @@ import { EditorState, type Extension } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
-import { drawDiagram, renderConfig, withoutIcons } from "./mermaidRenderer";
+import { drawDiagram, renderConfig } from "./mermaidRenderer";
 
 let mermaidExtension: Extension;
 
@@ -61,6 +61,14 @@ describe("size of a diagram", () => {
     expect(w).toBeGreaterThan(h);
   });
 
+  it.each(["", "---\nconfig:\n  layout: dagre\n---\n", "---\nconfig:\n  layout: elk\n---\n"])(
+    "keeps the direction a subgraph names %j",
+    async (config) => {
+      const { w, h } = await draw(`${config}flowchart TB\n subgraph s\n  direction LR\n  A --> B --> C\n end\n C --> D`);
+      expect(w).toBeGreaterThan(h);
+    },
+  );
+
   it("lays out a mindmap around its root, not as Mermaid's own tree", async () => {
     const map = "mindmap\n r\n  a\n   b\n  c";
     const lines = async (code: string) =>
@@ -105,21 +113,21 @@ describe("plugins", () => {
 
 describe("icons", () => {
   it.each([
-    ["flowchart LR\n A[fa:fa-car Car] --> B", "flowchart LR\n A[Car] --> B"],
-    ["graph LR\n A[Car fab:fa-github] --> B", "graph LR\n A[Car \u00a0] --> B"],
-    ["mindmap\n r\n  a\n  ::icon(fa fa-book)\n  b", "mindmap\n r\n  a\n\n  b"],
-    ["mindmap\n r\n  fa:fa-car a", "mindmap\n r\n  a"],
-    ["sequenceDiagram\n A->>B: fa:fa-car", "sequenceDiagram\n A->>B: fa:fa-car"],
-  ])("are left out of %j", (code, expected) => {
-    expect(withoutIcons(code)).toBe(expected);
+    ["flowchart LR\n A[fa:fa-car Car] --> B", "Car"],
+    ["flowchart LR\n A[fa:fa-car] --> B", "B"],
+    ["flowchart LR\n A -- fa:fa-ban --> B", "B"],
+    ["flowchart LR\n A --> fa:fa-car", "A"],
+    ['flowchart LR\n A["`fa:fa-car`"] --> B', "B"],
+    ["flowchart LR\n subgraph fa:fa-car\n  A\n end", "A"],
+    ["stateDiagram-v2\n s : fab:fa-github Code", "Code"],
+    ["mindmap\n r\n  fa:fa-car\n   child", "child"],
+    ["mindmap\n r\n  a\n  ::icon(fa fa-book)\n  b", "b"],
+  ])("are left out of %j", async (code, rest) => {
+    const { root } = await draw(code);
+    const texts = Array.from(root.querySelectorAll("text"), (text) => text.textContent ?? "").join("|");
+    expect(texts).not.toMatch(/fa-|fa /);
+    expect(texts).toContain(rest);
   });
-
-  it.each(["A[fa:fa-car]", 'A["fa:fa-car"]', "A(fa:fa-car )", "A{fa:fa-car}", "A -->|fa:fa-car| C"])(
-    "may be all there is in %s",
-    async (node) => {
-      expect((await draw(`flowchart LR\n ${node}\n A --> B`)).text).not.toContain("fa-car");
-    },
-  );
 });
 
 describe("what a diagram may contain", () => {
@@ -143,7 +151,10 @@ describe("what a diagram may contain", () => {
 
 describe("in a note", () => {
   let view: EditorView | undefined;
-  afterEach(() => view?.destroy());
+  afterEach(() => {
+    view?.destroy();
+    vi.unstubAllGlobals();
+  });
 
   function open(code: string): HTMLElement {
     const doc = `\n\`\`\`mermaid\n${code}\n\`\`\`\n`;
@@ -155,6 +166,25 @@ describe("in a note", () => {
   it("shows the diagram", async () => {
     const dom = open("flowchart LR\n A --> B");
     await vi.waitFor(() => expect(dom.querySelector(".cm-mermaid-container svg")).not.toBeNull());
+  });
+
+  it("draws the diagram again in the colors of another theme", async () => {
+    // jsdom does not work out the value of a custom property.
+    const colors: Record<string, string> = {};
+    const setTheme = (bg: string, text: string) => Object.assign(colors, { bg, text });
+    const { getComputedStyle } = window;
+    vi.stubGlobal("getComputedStyle", (el: Element) => {
+      const name = /^var\(--chirami-([\w-]+)/.exec((el as HTMLElement).style.color)?.[1];
+      const style = getComputedStyle.call(window, el);
+      return name ? Object.create(style, { color: { value: colors[name] ?? "" } }) : style;
+    });
+    setTheme("rgb(255, 245, 184)", "rgb(1, 2, 3)");
+    const dom = open("flowchart LR\n A --> B");
+    await vi.waitFor(() => expect(dom.innerHTML).toContain("#010203"));
+    setTheme("rgb(20, 20, 20)", "rgb(250, 251, 252)");
+    document.documentElement.setAttribute("data-chirami-theme", "dark");
+    await vi.waitFor(() => expect(dom.innerHTML).toContain("#fafbfc"));
+    expect(dom.innerHTML).not.toContain("#010203");
   });
 
   it("shows where a mistake is", async () => {

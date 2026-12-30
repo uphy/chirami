@@ -1,7 +1,7 @@
 import type { LayoutGraph } from "@mermaid-js/core/layout";
 import { describe, expect, it } from "vitest";
 import { mindmapLayout } from "./mermaidMindmapLayout";
-import { subgraphDirections } from "./mermaidSubgraphLayout";
+import { withSubgraphDirections } from "./mermaidSubgraphLayout";
 
 const spacing = { node: 50, rank: 50, edge: 10 };
 const padding = { top: 0, right: 0, bottom: 0, left: 0 };
@@ -25,7 +25,7 @@ function graph(nodes: string[], groups: string[], edges: string[], direction: La
 }
 
 describe("direction of a subgraph", () => {
-  const of = (g: LayoutGraph) => Object.fromEntries(subgraphDirections(g));
+  const of = (g: LayoutGraph) => Object.fromEntries(withSubgraphDirections(g).groups.map(({ id, direction }) => [id, direction]));
 
   it("is across the chart when no edge leaves it", () => {
     expect(of(graph(["a in s", "b in s"], ["s"], ["a>b"]))).toEqual({ s: "LR" });
@@ -46,10 +46,21 @@ describe("direction of a subgraph", () => {
     expect(of(graph(["a in inner"], ["inner in outer", "outer"], []))).toEqual({ outer: "LR", inner: "TB" });
   });
 
-  it("is the one the diagram names", () => {
-    const g = graph(["a in s"], ["s"], []);
-    g.groups[0].direction = "BT";
-    expect(of(g)).toEqual({ s: "BT" });
+  it("is measured from the outermost subgraph, however deep the nesting", () => {
+    const g = graph(["a in s3", "b in s3"], ["s1", "s2 in s1", "s3 in s2"], ["a>b"], "BT");
+    expect(of(g)).toEqual({ s1: "TB", s2: "LR", s3: "LR" });
+  });
+
+  it("is the one the diagram names, also when an edge leaves the subgraph", () => {
+    const g = graph(["a in s", "b in s", "c"], ["s"], ["a>b", "b>c", "c>a"]);
+    g.groups[0].direction = "LR";
+    expect(of(g)).toEqual({ s: "LR" });
+    // The engine would ignore the direction if the edges went on to the nodes.
+    expect(withSubgraphDirections(g).edges.map(({ source, target }) => `${source}>${target}`)).toEqual(["a>b", "s>c", "c>s"]);
+  });
+
+  it("does not hang on subgraphs that contain each other", () => {
+    expect(Object.keys(of(graph(["a in s"], ["s in t", "t in s"], [])))).toEqual(["s", "t"]);
   });
 });
 

@@ -3,53 +3,65 @@ import type { Dir, LayoutEngine, LayoutGraph } from "@mermaid-js/core/layout";
 
 // Mermaid 13 turns subgraphs differently from Mermaid 11, and has no setting for
 // the old way. The engine here brings it back, so that charts in existing notes
-// keep their shape. A `layout` in the diagram's own config wins.
+// keep their shape.
 
 /**
- * The direction of every subgraph, the way Mermaid 11 chose it: a subgraph that
- * names none, and that no edge crosses, runs across the direction around it.
+ * Chooses the direction of every subgraph the way Mermaid 11 did.
+ *
+ * Mermaid 11 lays out a subgraph on its own if it names a direction or if no edge
+ * crosses its border. Without a name, its direction is across the one around it.
+ * Any other subgraph goes along with its surroundings.
  */
-export function subgraphDirections(graph: LayoutGraph): Map<string, Dir> {
-  const parentOf = new Map<string, string | undefined>();
-  for (const item of [...graph.nodes, ...graph.groups]) parentOf.set(item.id, item.parent);
+export function withSubgraphDirections(graph: LayoutGraph): LayoutGraph {
+  const groups = new Map(graph.groups.map((group) => [group.id, group]));
+  const parentOf = new Map([...graph.nodes, ...graph.groups].map((item) => [item.id, item.parent]));
 
-  const enclosing = (id: string): Set<string> => {
+  /** The subgraphs around an item, from the innermost to the outermost. */
+  const around = (id: string): string[] => {
     const found = new Set<string>();
     for (let p = parentOf.get(id); p !== undefined && !found.has(p); p = parentOf.get(p)) found.add(p);
-    return found;
+    return [...found];
   };
 
   const crossed = new Set<string>();
-  for (const { source, target } of graph.edges) {
-    const a = enclosing(source);
-    const b = enclosing(target);
+  const edges = graph.edges.map((edge) => {
+    const outOfSource = around(edge.source);
+    const outOfTarget = around(edge.target);
     // An edge that ends on the subgraph itself does not cross its border.
-    for (const id of a) if (!b.has(id) && id !== target) crossed.add(id);
-    for (const id of b) if (!a.has(id) && id !== source) crossed.add(id);
-  }
+    const left = outOfSource.filter((id) => !outOfTarget.includes(id) && id !== edge.target);
+    const entered = outOfTarget.filter((id) => !outOfSource.includes(id) && id !== edge.source);
+    for (const id of [...left, ...entered]) crossed.add(id);
+    // The engine ignores the direction of a subgraph that an edge crosses, so the
+    // edge ends on the border of a subgraph that names one.
+    const named = (id: string) => groups.get(id)?.direction !== undefined;
+    return { ...edge, source: left.filter(named).at(-1) ?? edge.source, target: entered.filter(named).at(-1) ?? edge.target };
+  });
 
-  const groups = new Map(graph.groups.map((group) => [group.id, group]));
+  const alone = (id: string) => !crossed.has(id) || groups.get(id)?.direction !== undefined;
   const directions = new Map<string, Dir>();
-  const resolve = (id: string | undefined, seen: Set<string>): Dir => {
-    const group = id === undefined ? undefined : groups.get(id);
-    if (!group || seen.has(group.id)) return graph.direction;
-    const known = directions.get(group.id);
+  const directionOf = (id: string): Dir => {
+    const known = directions.get(id);
     if (known) return known;
-    const around = resolve(group.parent, new Set(seen).add(group.id));
-    const own = crossed.has(group.id) ? around : (group.direction ?? (around === "TB" ? "LR" : "TB"));
-    directions.set(group.id, own);
-    return own;
+    directions.set(id, graph.direction); // Ends the search if subgraphs contain each other.
+    const outer = around(id);
+    let direction = groups.get(id)?.direction;
+    if (!direction && alone(id)) {
+      // Mermaid 11 measures from the outermost subgraph, however deep this one is.
+      const outermost = outer.filter(alone).at(-1);
+      direction = (outermost ? directionOf(outermost) : graph.direction) === "TB" ? "LR" : "TB";
+    }
+    direction ??= outer.length > 0 ? directionOf(outer[0]) : graph.direction;
+    directions.set(id, direction);
+    return direction;
   };
-  for (const group of graph.groups) resolve(group.id, new Set());
-  return directions;
+
+  return {
+    ...graph,
+    edges,
+    groups: graph.groups.map((group) => ({ ...group, direction: directionOf(group.id) })),
+  };
 }
 
 /** Mermaid's own engine, with the subgraphs turned as Mermaid 11 turned them. */
-export const subgraphLayout: LayoutEngine = (graph, ctx) => {
-  if (graph.groups.length === 0) return layered(graph, ctx);
-  const directions = subgraphDirections(graph);
-  return layered(
-    { ...graph, groups: graph.groups.map((group) => ({ ...group, direction: directions.get(group.id) })) },
-    ctx,
-  );
-};
+export const subgraphLayout: LayoutEngine = (graph, ctx) =>
+  layered(graph.groups.length > 0 ? withSubgraphDirections(graph) : graph, ctx);
