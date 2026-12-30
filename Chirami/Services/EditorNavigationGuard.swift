@@ -33,7 +33,7 @@ final class EditorNavigationGuard: NSObject, WKNavigationDelegate {
         let url = navigationAction.request.url
         if navigationAction.targetFrame != nil,
            navigationAction.navigationType != .linkActivated,
-           let page, Self.withoutFragment(url) == Self.withoutFragment(page) {
+           let page, let url, Self.isSamePage(url, page) {
             decisionHandler(.allow)
             return
         }
@@ -41,7 +41,9 @@ final class EditorNavigationGuard: NSObject, WKNavigationDelegate {
         decisionHandler(.cancel)
     }
 
-    private static func withoutFragment(_ url: URL?) -> String? {
-        url?.absoluteString.components(separatedBy: "#").first
+    /// Ignores the fragment. Compares decoded paths, because WebKit may escape
+    /// characters that a URL made from a file path does not.
+    private static func isSamePage(_ url: URL, _ page: URL) -> Bool {
+        url.isFileURL && url.path == page.path && url.query == page.query
     }
 }

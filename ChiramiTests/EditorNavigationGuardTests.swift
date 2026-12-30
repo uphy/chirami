@@ -14,7 +14,7 @@ struct EditorNavigationGuardTests {
         "document.getElementById('self').click()",
         "location.href = 'other.html'",
         "document.getElementById('form').submit()",
-        "window.open('other.html')",
+        "window.open('other.html', '_self')",
     ])
     func staysOnPage(script: String) async throws {
         let editor = try await GuardedPage()
@@ -47,7 +47,8 @@ private final class GuardedPage {
     private let directory: URL
 
     init() async throws {
-        directory = FileManager.default.temporaryDirectory.appendingPathComponent("EditorNavigationGuard-\(UUID().uuidString)")
+        // The ";" is there because WebKit escapes it and URL does not.
+        directory = FileManager.default.temporaryDirectory.appendingPathComponent("EditorNavigationGuard;\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let page = directory.appendingPathComponent("index.html")
         try """
