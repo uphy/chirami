@@ -481,6 +481,12 @@ body ::selection {
   height: auto;
 }
 
+/* Mermaid underlines the items of a mindmap in a contrasting color, which is
+   louder than the text in the narrow frame of a note. */
+.cm-mermaid-container .mermaid-mindmap [class^="node-line"] {
+  display: none;
+}
+
 /* Mermaid syntax error display */
 .cm-mermaid-error {
   padding: 8px;
