@@ -61,7 +61,7 @@ updates:
       # @codemirror/view 6.44 breaks Japanese input in nested list items: it
       # takes out and puts back the element in front of the composed text on
       # every key, and WebKit then starts the composition over. package.json
-      # holds the version with `~6.43.13` for the same reason. Drop both once
+      # stays on 6.43.x with a `~` range for the same reason. Drop both once
       # "composing with an input method" in editor-web/src/editorInput.test.ts
       # passes with a newer release; the test fails with 6.44.0 to 6.44.5.
       - dependency-name: '@codemirror/view'

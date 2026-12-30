@@ -249,11 +249,11 @@ class LivePreviewPlugin {
   update(update: ViewUpdate) {
     const needsRebuild = shouldRebuild(update);
     // view.composing misses some IME events; transaction events cover the gap.
+    // "input.compose.flush" (main.ts) is not one of them: it says that the
+    // composition is over, and is what triggers the pending rebuild.
     const isComposing =
       update.view.composing ||
-      update.transactions.some(
-        (tr) => tr.isUserEvent("input.type.compose") || tr.isUserEvent("input.compose"),
-      );
+      update.transactions.some((tr) => tr.isUserEvent("input.type.compose"));
     if (isComposing) {
       // Keep the previous preview visible during IME composition. Dropping all
       // decorations forces the whole viewport back to raw Markdown, which is
