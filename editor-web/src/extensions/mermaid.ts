@@ -7,6 +7,7 @@ import {
   WidgetType,
 } from "@codemirror/view";
 import mermaid from "mermaid";
+import { handleDiagramClick } from "./diagramLinks";
 import { CodeBlockSizeOptions, applySizeOptions, cursorLineFromState, makeDecorationField, parseCodeBlockInfo, sizeOptionsEq } from "./utils";
 
 // ---------------------------------------------------------------------------
@@ -253,6 +254,7 @@ class MermaidWidget extends WidgetType {
     const container = document.createElement("div");
     container.className = "cm-mermaid-container";
     applySizeOptions(container, this.sizeOptions);
+    container.addEventListener("click", handleDiagramClick);
     wrap.appendChild(container);
 
     const sourceBtn = document.createElement("button");
