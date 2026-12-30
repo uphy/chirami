@@ -116,9 +116,9 @@ Brackets and quotes replace the selection like normal typing.
 
 **Window size** — Press the warp modifier (default: Ctrl+Option) with `=` or `-` to scale the note window up or down while preserving its current aspect ratio. The resized frame is clamped within the same `warp_margin` display-edge gaps used by Window Warp and cursor-positioned notes. If the configured warp modifier conflicts with the built-in `Cmd+=` / `Cmd+-` font shortcuts, the font shortcuts take precedence.
 
-**Link click** — Click a rendered link to open it in the default browser. Links inside Mermaid diagrams (`click A "https://…"`) open the same way, for `http`, `https`, and `mailto` URLs.
+**Link click** — Click a rendered link to open it in the default browser. Links inside Mermaid diagrams (`click A "https://…"`) open the same way, for `http`, `https`, and `mailto` URLs. A `file:` link is not opened: Finder shows the file, folder, or app it points to. If the target does not exist, or the URL names another host, Chirami beeps.
 
-**Link open from caret** — Place the cursor inside a markdown link and press Cmd+Enter or Option+Enter to open the URL in the default browser. Works in both regular text and task list items.
+**Link open from caret** — Place the cursor inside a markdown link and press Cmd+Enter or Option+Enter to open the URL in the default browser (a `file:` link is shown in Finder, as with a click). Works in both regular text and task list items.
 
 **Wiki links** — `[[Page]]`, `[[Page|Alias]]`, and `[[Page#Heading]]` render as clickable links (the brackets are hidden; an alias is shown instead of the target). Click a link, or press Cmd+Enter with the cursor inside it, and Chirami resolves the target to a local `.md` file and opens it with a configurable command — for example in Obsidian or your editor. Resolution looks first next to the source note, then for the shortest match under the vault root (the nearest `.obsidian` directory, or a configured `vault`). The open command and vault can be set globally or per note. This first version resolves to the **file** only — `#heading` / `^block` jumps and `![[embeds]]` are not yet supported. See [Wiki Links](configuration.md#wiki-links).
 
