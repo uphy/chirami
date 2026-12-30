@@ -130,6 +130,26 @@ describe("during a composition", () => {
     expect(lineClasses()[1]).toContain("cm-quote");
   });
 
+  it("does not redraw on a key that arrives before the first text", async () => {
+    open("> |\nnext\n");
+    (await compose("か"))();
+    view.contentDOM.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
+    view.contentDOM.dispatchEvent(new KeyboardEvent("keydown", { key: "k", keyCode: 229, bubbles: true }));
+    expect(lineClasses()[1]).not.toContain("cm-quote");
+    view.contentDOM.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true }));
+    await settle();
+    expect(lineClasses()[1]).toContain("cm-quote");
+  });
+
+  it("recovers on the next key when the end was never reported", () => {
+    open("ab|\n");
+    view.contentDOM.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
+    expect(view.dom.classList.contains("chirami-ime-composing")).toBe(true);
+    view.contentDOM.dispatchEvent(new KeyboardEvent("keydown", { key: "Shift", keyCode: 16, bubbles: true }));
+    expect(view.dom.classList.contains("chirami-ime-composing")).toBe(false);
+    view.contentDOM.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true }));
+  });
+
   it("tells the app when Escape belongs to the input method", async () => {
     open("|\n");
     const end = await compose("か");

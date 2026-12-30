@@ -114,9 +114,12 @@ window.addEventListener("blur", () => reportComposing(false));
 // Recovery guard: on macOS, compositionend can be dropped when the IME is toggled
 // via external tools like Karabiner Elements. If CodeMirror reports no active
 // composition but our depth counter is still elevated, reset it so the
-// chirami-ime-composing class (which hides selection) is cleared.
+// chirami-ime-composing class (which hides selection) is cleared. A key that
+// goes to the input method is no such case: view.composing is still false when
+// a composition has started but has not changed the text yet.
 view.contentDOM.addEventListener("keydown", (e) => {
   if (isFromTableCellInput(e)) return;
+  if (e.isComposing || e.keyCode === 229) return;
   if (compositionDepth > 0 && !view.composing) {
     compositionDepth = 0;
     syncCompositionClass();
