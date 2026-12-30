@@ -27,11 +27,7 @@ class DisplayPanel: NotePanel {
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         level = alwaysOnTop ? .floating : .normal
         isRestorable = false
-        // Transparency applies to the background only, so the note text stays
-        // opaque; the window's alpha is reserved for the show/hide fade.
-        isOpaque = false
-        backgroundColor = NoteWindowController.defaultPanelBackground.withAlphaComponent(transparency)
-        alphaValue = 1
+        setPaper(color: NoteWindowController.defaultPanelBackground, opacity: transparency)
 
         standardWindowButton(.miniaturizeButton)?.isHidden = true
         standardWindowButton(.zoomButton)?.isHidden = true

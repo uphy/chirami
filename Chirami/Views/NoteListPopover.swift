@@ -2,7 +2,7 @@ import SwiftUI
 
 struct NoteListView: View {
     @ObservedObject private var noteStore = NoteStore.shared
-    private let windowManager = WindowManager.shared
+    @ObservedObject private var windowManager = WindowManager.shared
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -23,7 +23,7 @@ struct NoteListView: View {
                     .padding(12)
             } else {
                 ForEach(noteStore.notes) { note in
-                    NoteRowView(note: note)
+                    NoteRowView(note: note, color: Color(nsColor: windowManager.paperColor(noteId: note.id)))
                 }
             }
 
@@ -70,6 +70,7 @@ struct NoteListView: View {
 
 struct NoteRowView: View {
     let note: Note
+    let color: Color
     private let windowManager = WindowManager.shared
 
     var body: some View {
@@ -78,7 +79,7 @@ struct NoteRowView: View {
         } label: {
             HStack(spacing: 8) {
                 RoundedRectangle(cornerRadius: 3)
-                    .fill(Color.accentColor.opacity(0.7))
+                    .fill(color)
                     .frame(width: 12, height: 12)
                     .overlay(
                         RoundedRectangle(cornerRadius: 3)

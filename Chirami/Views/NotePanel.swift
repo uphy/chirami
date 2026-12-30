@@ -14,6 +14,9 @@ class NotePanel: NSPanel {
     override var canBecomeKey: Bool { !Self.startupMode }
     override var canBecomeMain: Bool { true }
 
+    private let paper = NotePaperView()
+    /// Text colour of the note, known once its editor has loaded.
+    private var noteTextColor: NSColor?
     private var closeButtonTrackingArea: NSTrackingArea?
     private var customTitleLabel: NSTextField?
     private var prevButton: NSButton?
@@ -47,18 +50,59 @@ class NotePanel: NSPanel {
         if let noteWebView = contentView?.firstDescendant(of: NoteWebView.self) {
             noteWebView.focus()
         }
+        applyTitlebarColors()
+    }
+
+    override func resignKey() {
+        super.resignKey()
+        applyTitlebarColors()
+    }
+
+    // MARK: - Content and colours
+
+    /// Shows `view` on the note's paper.
+    func setContent(_ view: NSView) {
+        if contentView !== paper { contentView = paper }
+        paper.content = view
+    }
+
+    var paperColor: NSColor { paper.color }
+
+    /// Colours the window like the note. `opacity` applies to the background only: the
+    /// window's own alpha is reserved for the show/hide fade, so text never becomes translucent.
+    func setPaper(color: NSColor, text: NSColor? = nil, opacity: Double) {
+        isOpaque = false
+        backgroundColor = .clear
+        paper.set(color: color, opacity: opacity)
+        noteTextColor = text ?? noteTextColor
+        applyTitlebarColors()
     }
 
     func applyConfiguredAppearance() {
         let appearance = configuredAppearance()
         self.appearance = appearance
-        fullWidthTitlebarView()?.appearance = appearance
-        customTitleLabel?.appearance = appearance
-        [prevButton, nextButton, todayButton, pinButton].forEach { $0?.appearance = appearance }
         contentView?.superview?.appearance = appearance
+        applyTitlebarColors()
         contentView?.needsDisplay = true
         invalidateShadow()
         displayIfNeeded()
+    }
+
+    /// Draws the title and the buttons in the note's own text colour. Both are weaker while
+    /// another window has the keyboard focus, so it shows which note takes the input. The
+    /// title stays readable then (4.5), because several pinned notes are told apart by it.
+    private func applyTitlebarColors() {
+        fullWidthTitlebarView()?.appearance = ThemeColors.appearance(on: paperColor) ?? configuredAppearance()
+        var title = NSColor.labelColor
+        var button = NSColor.labelColor
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            let text = noteTextColor ?? (ThemeColors.isDark(paperColor) ? .white : .black)
+            title = ThemeColors.mix(text, into: paperColor, contrast: isKeyWindow ? 7 : 4.5)
+            button = ThemeColors.mix(text, into: paperColor, contrast: isKeyWindow ? 4.5 : 3)
+        }
+        customTitleLabel?.textColor = title
+        readOnlyIndicator?.contentTintColor = button
+        [prevButton, nextButton, todayButton, pinButton].forEach { $0?.contentTintColor = button }
     }
 
     /// Hide the system title and add a custom centered label in the titlebar.
@@ -72,8 +116,7 @@ class NotePanel: NSPanel {
 
         let label = NSTextField(labelWithString: title)
         label.alignment = .center
-        label.font = .titleBarFont(ofSize: NSFont.systemFontSize(for: .small))
-        label.textColor = .secondaryLabelColor
+        label.font = .systemFont(ofSize: 11.5, weight: .medium)
         label.lineBreakMode = .byTruncatingTail
         label.translatesAutoresizingMaskIntoConstraints = false
 
@@ -85,6 +128,7 @@ class NotePanel: NSPanel {
         ])
 
         customTitleLabel = label
+        applyTitlebarColors()
     }
 
     /// Show a read-only indicator to the left of the centered title.
@@ -99,7 +143,6 @@ class NotePanel: NSPanel {
         let image = NSImage(systemSymbolName: "lock.fill", accessibilityDescription: "Read only")
         let imageView = NSImageView(image: image ?? NSImage())
         imageView.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 9, weight: .semibold)
-        imageView.contentTintColor = .secondaryLabelColor
         imageView.toolTip = "Read only"
         imageView.translatesAutoresizingMaskIntoConstraints = false
         imageView.setContentHuggingPriority(.required, for: .horizontal)
@@ -111,6 +154,7 @@ class NotePanel: NSPanel {
         ])
 
         readOnlyIndicator = imageView
+        applyTitlebarColors()
     }
 
     /// Set up navigation buttons (◀ ▶ ●) in the titlebar for periodic/stream notes.
@@ -148,6 +192,7 @@ class NotePanel: NSPanel {
         prevButton = prev
         nextButton = next
         todayButton = latest
+        applyTitlebarColors()
     }
 
     /// Update navigation button enabled/hidden states.
@@ -177,14 +222,37 @@ class NotePanel: NSPanel {
         ])
 
         pinButton = button
+        applyTitlebarColors()
     }
 
-    /// Update the pin button icon and color to reflect pinned state.
+    /// Update the pin button icon to reflect pinned state.
     func updatePinState(isPinned: Bool) {
         self.isPinned = isPinned
         pinButton?.image = NSImage(systemSymbolName: isPinned ? "pin.fill" : "pin", accessibilityDescription: nil)
-        pinButton?.contentTintColor = isPinned ? .labelColor : .secondaryLabelColor
         pinButton?.alphaValue = isPinned || isTitlebarHovered ? 1 : 0
+    }
+
+    // MARK: - Show and hide
+
+    /// Notes are shown and hidden many times a day, so the fades are only just long enough to be seen.
+    private static let fadeInDuration = 0.12
+    private static let fadeOutDuration = 0.08
+
+    func fadeIn() {
+        fade(to: 1, duration: Self.fadeInDuration)
+    }
+
+    func fadeOut(completion: @escaping () -> Void) {
+        fade(to: 0, duration: Self.fadeOutDuration, completion: completion)
+    }
+
+    private func fade(to alpha: CGFloat, duration: TimeInterval, completion: (() -> Void)? = nil) {
+        NSAnimationContext.runAnimationGroup({ context in
+            context.duration = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0 : duration
+            animator().alphaValue = alpha
+        }, completionHandler: {
+            Task { @MainActor in completion?() }
+        })
     }
 
     private func makeNavButton(symbolName: String, action: Selector, target: AnyObject) -> NSButton {
@@ -318,16 +386,22 @@ class NotePanel: NSPanel {
                 onTogglePin?()
                 return
             }
-            // ESC key (keyCode 53) with no modifiers hides the window, unless a
-            // WebView overlay (Excalidraw) or the CodeMirror search panel is open —
-            // dispatch ESC to JS instead so it closes the overlay/panel first.
-            // NOTE: do NOT call super.sendEvent for ESC; it triggers cancelOperation:/
-            // performClose: which closes the panel regardless of onHideRequest.
+            // ESC key (keyCode 53) with no modifiers hides the window, unless:
+            // - an input method is composing text: ESC belongs to the IME (cancel
+            //   the composition), so deliver the event normally;
+            // - a WebView overlay (Excalidraw), the search panel or the slash
+            //   command menu is open, or text is selected: dispatch ESC to JS so it
+            //   closes that / clears the selection first.
+            // NOTE: otherwise do NOT call super.sendEvent for ESC; it triggers
+            // cancelOperation:/performClose: which closes the panel regardless of
+            // onHideRequest.
             if event.keyCode == 53 {
                 let activeFlags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
                 if activeFlags.isEmpty {
-                    if let webView = contentView?.firstDescendant(of: NoteWebView.self),
-                       webView.overlayVisible || webView.searchPanelVisible {
+                    let webView = contentView?.firstDescendant(of: NoteWebView.self)
+                    if let webView, webView.imeComposing {
+                        super.sendEvent(event)
+                    } else if let webView, webView.handlesEscapeInEditor {
                         webView.dispatchEscapeKey()
                     } else {
                         onHideRequest?()

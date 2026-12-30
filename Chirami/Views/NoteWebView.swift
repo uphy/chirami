@@ -53,6 +53,18 @@ final class NoteWebView: NSView {
     /// True while the CodeMirror search panel (Cmd+F) is open in the WebView.
     private(set) var searchPanelVisible: Bool = false
 
+    /// True while ESC has an in-editor job: close the slash command menu or
+    /// clear a non-empty selection (reported by JS).
+    private(set) var editorEscapeActive: Bool = false
+
+    /// True while an input method is composing text in the WebView (reported by JS).
+    private(set) var imeComposing: Bool = false
+
+    /// True when ESC should go to JS (close a menu/panel/overlay) instead of hiding the note.
+    var handlesEscapeInEditor: Bool {
+        overlayVisible || searchPanelVisible || editorEscapeActive
+    }
+
     /// Opacity of the note background (1 = fully opaque). See `setBackgroundAlpha`.
     private(set) var backgroundAlpha: Double = 1
     /// Last value pushed to `--chirami-bg-alpha`; nil until the first sync.
@@ -160,6 +172,12 @@ final class NoteWebView: NSView {
         }
         bridge.onSearchPanelVisibleChanged = { [weak self] visible in
             self?.searchPanelVisible = visible
+        }
+        bridge.onEditorEscapeActiveChanged = { [weak self] active in
+            self?.editorEscapeActive = active
+        }
+        bridge.onImeComposingChanged = { [weak self] composing in
+            self?.imeComposing = composing
         }
         bridge.onPluginStateRequest = { [weak self] pluginId in
             self?.sendPluginState(pluginId: pluginId)
@@ -300,10 +318,8 @@ final class NoteWebView: NSView {
     /// Whether the CSS paints the note background.
     ///
     /// Normally the NSPanel owns the background (see `setBackgroundAlpha`) and the
-    /// document stays transparent. If the theme's `--chirami-bg` cannot be parsed
-    /// into an NSColor (e.g. a user theme that resolves to `color-mix(...)`), the
-    /// panel colour would be wrong, so the CSS takes the background back — opaque,
-    /// but in the right colour.
+    /// document stays transparent. If the theme's `--chirami-bg` is not a colour,
+    /// the panel cannot follow it, so the CSS takes the background back.
     private func setBodyPaintsBackground(_ painted: Bool) {
         let percent = painted ? "100%" : "0%"
         guard percent != appliedBodyBackgroundPercent else { return }
@@ -399,31 +415,54 @@ final class NoteWebView: NSView {
         fetchAndApplyPanelBackground()
     }
 
-    /// Reads the computed --chirami-bg value from CSS and applies it to the containing NSPanel.
-    /// This keeps the native title bar colour in sync with the WebView background theme.
+    /// Returns the note's paper and text colour as {paper, text}, each [red, green, blue]
+    /// (0–255) and missing when the variable is not a colour. Painting them on a canvas
+    /// turns every CSS notation (hex, names, hsl(), color-mix() …) into plain numbers,
+    /// and a translucent text colour into what it looks like on the paper.
+    static let noteColorsScript = """
+    (function() {
+      const style = getComputedStyle(document.documentElement);
+      const canvas = document.createElement('canvas');
+      canvas.width = canvas.height = 1;
+      const context = canvas.getContext('2d');
+      const colors = {};
+      for (const [name, variable] of [['paper', '\(bgVariable)'], ['text', '\(textVariable)']]) {
+        const value = style.getPropertyValue(variable).trim();
+        if (!CSS.supports('color', value)) continue;
+        context.fillStyle = value;
+        context.fillRect(0, 0, 1, 1);
+        colors[name] = Array.from(context.getImageData(0, 0, 1, 1).data.slice(0, 3));
+      }
+      return colors;
+    })();
+    """
+
+    /// Reads the note colours from CSS and applies them to the containing NSPanel.
+    /// This keeps the native title bar in sync with the WebView theme.
     /// Also fires `onReadyForDisplay` the first time it completes so the window controller can
     /// safely fade in knowing both the WebView and the NSPanel background reflect the theme.
     private func fetchAndApplyPanelBackground() {
-        let js = "getComputedStyle(document.documentElement).getPropertyValue('\(Self.bgVariable)').trim()"
-        webView.evaluateJavaScript(js) { [weak self] result, _ in
+        webView.evaluateJavaScript(Self.noteColorsScript) { [weak self] result, _ in
             Task { @MainActor [weak self] in
                 guard let self else { return }
-                if let colorStr = result as? String, !colorStr.isEmpty {
-                    if let color = NSColor(cssRGB: colorStr) {
-                        // The panel background covers the titlebar and shows through
-                        // the transparent document, so both are translucent to the
-                        // same, configured degree.
-                        self.window?.backgroundColor = color.withAlphaComponent(self.backgroundAlpha)
-                        self.setBodyPaintsBackground(false)
-                    } else {
-                        self.logger.warning("Could not parse \(Self.bgVariable, privacy: .public) value: \(colorStr, privacy: .public)")
-                        self.setBodyPaintsBackground(true)
-                    }
+                let colors = (result as? [String: [Double]] ?? [:]).mapValues { rgb in
+                    NSColor(srgbRed: rgb[0] / 255, green: rgb[1] / 255, blue: rgb[2] / 255, alpha: 1)
+                }
+                if let paper = colors["paper"] {
+                    // The panel background covers the titlebar and shows through
+                    // the transparent document, so both are translucent to the
+                    // same, configured degree.
+                    (self.window as? NotePanel)?.setPaper(color: paper, text: colors["text"], opacity: self.backgroundAlpha)
+                    self.setBodyPaintsBackground(false)
+                } else {
+                    self.logger.warning("\(Self.bgVariable, privacy: .public) is not a colour")
+                    self.setBodyPaintsBackground(true)
                 }
                 if !self.didNotifyReadyForDisplay {
                     self.didNotifyReadyForDisplay = true
                     self.onReadyForDisplay?()
                 }
+                WindowManager.shared.paperColorDidChange()
             }
         }
     }
@@ -437,8 +476,15 @@ final class NoteWebView: NSView {
         let escaped = Self.jsonString(text)
         lastSetContent = text
         webView.evaluateJavaScript("window.chirami.setContent(\(escaped));") { [weak self] _, error in
+            guard let self else { return }
             if let error {
-                self?.logger.error("setContent failed: \(error.localizedDescription, privacy: .public)")
+                self.logger.error("setContent failed: \(error.localizedDescription, privacy: .public)")
+                return
+            }
+            // An edit sent by the editor just before it received `text` has won
+            // in the model. Show it again so the screen matches the file.
+            if let latest = self.lastSetContent, latest != text {
+                self.evalSetContent(latest)
             }
         }
     }
@@ -464,6 +510,8 @@ final class NoteWebView: NSView {
 
     /// CSS custom property tracked by the Swift layer for NSPanel background sync.
     fileprivate static let bgVariable = "--chirami-bg"
+    /// The titlebar is drawn in this colour.
+    fileprivate static let textVariable = "--chirami-text"
 
     /// Font-size variable is owned by `setFontSize` (Cmd+/- runtime control);
     /// `applyVariablesDiff` must not overwrite it.
@@ -566,23 +614,23 @@ final class NoteWebView: NSView {
 
     private func applyVariablesDiff(new: [String: String]) {
         guard new != appliedVariables else { return }
-        var bgAffected = false
+        var panelAffected = false
         let old = appliedVariables
         // Removed keys
         for key in old.keys where new[key] == nil {
             // Skip font-size: `setFontSize` owns this slot at runtime.
             guard key != Self.fontSizeVariable else { continue }
             enqueueOrEval("document.documentElement.style.removeProperty(\(Self.jsonString(key)));")
-            if key == Self.bgVariable { bgAffected = true }
+            if key == Self.bgVariable || key == Self.textVariable { panelAffected = true }
         }
         // Added or changed keys
         for (key, value) in new where old[key] != value {
             guard key != Self.fontSizeVariable else { continue }
             enqueueOrEval("document.documentElement.style.setProperty(\(Self.jsonString(key)), \(Self.jsonString(value)));")
-            if key == Self.bgVariable { bgAffected = true }
+            if key == Self.bgVariable || key == Self.textVariable { panelAffected = true }
         }
         appliedVariables = new
-        if bgAffected && isReady { fetchAndApplyPanelBackground() }
+        if panelAffected && isReady { fetchAndApplyPanelBackground() }
     }
 
     private func applyUserCSSChange(path: String?) {
@@ -608,7 +656,7 @@ final class NoteWebView: NSView {
 
         appliedUserCSSContent = newContent
 
-        // Theme rules in user CSS may affect --chirami-bg; resync the panel background.
+        // Theme rules in user CSS may affect the note colours; resync the panel.
         if isReady { fetchAndApplyPanelBackground() }
     }
 
@@ -730,29 +778,5 @@ struct NoteWebViewRepresentable: NSViewRepresentable {
             nsView.applyFolding(lines: foldedLines)
             model.pendingFoldedLines = nil
         }
-    }
-}
-
-// MARK: - NSColor CSS helpers
-
-private extension NSColor {
-    /// Parses a CSS `rgb(R, G, B)` or `rgba(R, G, B, A)` string into an NSColor.
-    convenience init?(cssRGB string: String) {
-        let s = string.trimmingCharacters(in: .whitespaces)
-        let inner: String
-        if s.hasPrefix("rgba(") && s.hasSuffix(")") {
-            inner = String(s.dropFirst(5).dropLast())
-        } else if s.hasPrefix("rgb(") && s.hasSuffix(")") {
-            inner = String(s.dropFirst(4).dropLast())
-        } else {
-            return nil
-        }
-        let parts = inner.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }
-        guard parts.count >= 3,
-              let r = Double(parts[0]),
-              let g = Double(parts[1]),
-              let b = Double(parts[2]) else { return nil }
-        let a = parts.count >= 4 ? (Double(parts[3]) ?? 1.0) : 1.0
-        self.init(red: r / 255, green: g / 255, blue: b / 255, alpha: a)
     }
 }
