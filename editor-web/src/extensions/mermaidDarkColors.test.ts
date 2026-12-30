@@ -72,6 +72,11 @@ describe("on a dark note", () => {
     expect(branchColors(await own('cScale: "#aa3355,#aa3355,#aa3355"'))).toEqual(["#aa3355"]);
   });
 
+  it.each(['venn1: "#aa3355"', 'borderColorArray: ["#aa3355", "#3355aa"]'])("gives way to the colors a venn diagram names: %s", async (vars) => {
+    const svg = await draw(`---\nconfig:\n  themeVariables:\n    ${vars}\n---\nvenn-beta\n set A["A"]\n set B["B"]`, green);
+    expect(shapeColors(svg)).toContain("#aa3355");
+  });
+
   it.each([
     ["---\nconfig:\n  theme: dark\n---\n"],
     ["---\nconfig:\n  mindmap:\n    theme: dark\n---\n"],

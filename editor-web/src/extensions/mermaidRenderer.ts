@@ -115,13 +115,15 @@ async function darkColors(code: string, theme: ResolvedTheme): Promise<Initializ
   if (!parsed) return undefined;
   const { theme: shared, themeVariables, [parsed.diagramType]: own } = parsed.config as Record<string, unknown>;
   const named = (own as { theme?: unknown } | undefined)?.theme ?? shared ?? "base";
-  const { darkMode } = (themeVariables ?? {}) as { darkMode?: unknown };
+  const { darkMode, borderColorArray } = (themeVariables ?? {}) as Record<string, unknown>;
   if (named !== "base" || darkMode === false || darkMode === "false") return undefined;
   switch (parsed.diagramType) {
     case "radar":
       // The rings are laid over each other, and would add up to a grey as light as the curves.
       return { cScale: darkCurveColors(theme), radar: { graticuleOpacity: 0.08 } };
     case "venn":
+      // Mermaid takes these for the diagram's own, which win over its list of colors.
+      if (borderColorArray) return undefined;
       return Object.fromEntries(darkCurveColors(theme).slice(0, 8).map((color, i) => [`venn${i + 1}`, color]));
     case "kanban":
       // Mermaid draws the columns 10 points darker than these.
