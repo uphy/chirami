@@ -1,0 +1,167 @@
+// @vitest-environment jsdom
+//
+// Mermaid draws without a browser, so these tests look at real diagrams. The
+// sizes come from Mermaid's own font table, not from a screen.
+import { markdown } from "@codemirror/lang-markdown";
+import { EditorState, type Extension } from "@codemirror/state";
+import { EditorView } from "@codemirror/view";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+
+import { drawDiagram, renderConfig, withoutIcons } from "./mermaidRenderer";
+
+let mermaidExtension: Extension;
+
+const theme = {
+  isDark: false,
+  bg: "#fff5b8",
+  text: "#302c17",
+  accent: "#8c5e1a",
+  muted: "#73611a",
+  surface: "#f1e6b1",
+  surfaceStrong: "#e2d7a5",
+  fontFamily: "sans-serif",
+};
+
+beforeAll(async () => {
+  // jsdom has no canvas. Without one, Mermaid measures text by its font table.
+  HTMLCanvasElement.prototype.getContext = () => null;
+  // It has no media queries either, and the module listens for a change of appearance.
+  const { matchMedia } = window;
+  window.matchMedia = () => ({ matches: false, addEventListener: () => {} }) as unknown as MediaQueryList;
+  ({ mermaidExtension } = await import("./mermaid"));
+  window.matchMedia = matchMedia;
+});
+
+let count = 0;
+const draw = async (code: string, width = 430) => {
+  const { svg } = await drawDiagram(`test-${count++}`, code, theme, width);
+  const root = new DOMParser().parseFromString(svg, "image/svg+xml").documentElement;
+  const [, , w, h] = root.getAttribute("viewBox")!.split(" ").map(Number);
+  return { svg, root, w, h, text: root.textContent ?? "" };
+};
+
+describe("size of a diagram", () => {
+  it("leaves short nodes narrow", async () => {
+    expect((await draw("flowchart LR\n A --> B --> C")).w).toBeLessThan(400);
+    expect((await draw("stateDiagram-v2\n direction LR\n a --> b")).w).toBeLessThan(200);
+  });
+
+  it("fits a gantt chart to the note", async () => {
+    const gantt = "gantt\n dateFormat YYYY-MM-DD\n section S\n Task :a, 2026-01-01, 5d\n Next :b, after a, 5d";
+    expect((await draw(gantt, 430)).w).toBeCloseTo(430, -1);
+    expect((await draw(gantt, 900)).w).toBeCloseTo(900, -1);
+  });
+
+  it("does not fix the width of a gantt chart while the note has none", () => {
+    expect(renderConfig(0)).toEqual({});
+  });
+
+  it("turns a subgraph that stands alone", async () => {
+    const { w, h } = await draw("flowchart TB\n subgraph s\n  A --> B --> C\n end");
+    expect(w).toBeGreaterThan(h);
+  });
+
+  it("lays out a mindmap around its root, not as Mermaid's own tree", async () => {
+    const map = "mindmap\n r\n  a\n   b\n  c";
+    const lines = async (code: string) =>
+      Array.from((await draw(code)).root.querySelectorAll(".mindmap-edges path"), (path) => path.getAttribute("d")!);
+    const tree = await lines(`---\nconfig:\n  layout: tree\n---\n${map}`);
+    const spread = await lines(map);
+    expect(tree).toHaveLength(3);
+    expect(tree.every((d) => d.includes("C"))).toBe(true);
+    expect(spread).toHaveLength(3);
+    expect(spread.some((d) => d.includes("C"))).toBe(false);
+  });
+});
+
+describe("colors", () => {
+  it("are those of the note, written out", async () => {
+    const { svg } = await draw("flowchart LR\n A -->|x| B");
+    expect(svg).toContain(theme.surface);
+    expect(svg).toContain(theme.muted);
+    expect(svg).not.toMatch(/var\(|color\(|color-mix\(/);
+  });
+
+  it("give way to those in the diagram", async () => {
+    const { svg } = await draw("flowchart LR\n A --> B\n style A fill:#123456");
+    expect(svg).toContain("#123456");
+  });
+});
+
+describe("plugins", () => {
+  it("draw math", async () => {
+    const { text, root } = await draw('flowchart LR\n A["$$x^2$$"] --> B');
+    expect(text).not.toContain("$$");
+    expect(root.querySelectorAll("path").length).toBeGreaterThan(2);
+  });
+
+  it("draw by hand when a diagram asks for it", async () => {
+    const flow = "flowchart LR\n A --> B";
+    const plain = await draw(flow);
+    const sketched = await draw(`---\nconfig:\n  look: handDrawn\n---\n${flow}`);
+    expect(sketched.root.querySelectorAll("path").length).toBeGreaterThan(plain.root.querySelectorAll("path").length);
+  });
+});
+
+describe("icons", () => {
+  it.each([
+    ["flowchart LR\n A[fa:fa-car Car] --> B", "flowchart LR\n A[Car] --> B"],
+    ["graph LR\n A[Car fab:fa-github] --> B", "graph LR\n A[Car \u00a0] --> B"],
+    ["mindmap\n r\n  a\n  ::icon(fa fa-book)\n  b", "mindmap\n r\n  a\n\n  b"],
+    ["mindmap\n r\n  fa:fa-car a", "mindmap\n r\n  a"],
+    ["sequenceDiagram\n A->>B: fa:fa-car", "sequenceDiagram\n A->>B: fa:fa-car"],
+  ])("are left out of %j", (code, expected) => {
+    expect(withoutIcons(code)).toBe(expected);
+  });
+
+  it.each(["A[fa:fa-car]", 'A["fa:fa-car"]', "A(fa:fa-car )", "A{fa:fa-car}", "A -->|fa:fa-car| C"])(
+    "may be all there is in %s",
+    async (node) => {
+      expect((await draw(`flowchart LR\n ${node}\n A --> B`)).text).not.toContain("fa-car");
+    },
+  );
+});
+
+describe("what a diagram may contain", () => {
+  it.each([
+    'flowchart LR\n A --> B\n click A href "javascript:alert(1)"',
+    'flowchart LR\n A["<img src=x onerror=alert(1)>"] --> B',
+    'flowchart LR\n A["<script>alert(1)</script>"] --> B',
+    '%%{init: {"securityLevel": "loose"}}%%\nflowchart LR\n A --> B\n click A href "javascript:alert(1)"',
+    "flowchart LR\n A[\"<a href='javascript:alert(1)'>x</a>\"] --> B",
+  ])("is no script: %s", async (code) => {
+    const { root } = await draw(code);
+    expect(root.querySelectorAll("script, foreignObject, img, image")).toHaveLength(0);
+    for (const el of Array.from(root.querySelectorAll("*"))) {
+      for (const { name, value } of Array.from(el.attributes)) {
+        expect(name).not.toMatch(/^on/i);
+        if (name.endsWith("href")) expect(value).not.toMatch(/javascript:/i);
+      }
+    }
+  });
+});
+
+describe("in a note", () => {
+  let view: EditorView | undefined;
+  afterEach(() => view?.destroy());
+
+  function open(code: string): HTMLElement {
+    const doc = `\n\`\`\`mermaid\n${code}\n\`\`\`\n`;
+    const state = EditorState.create({ doc, extensions: [markdown(), mermaidExtension] });
+    view = new EditorView({ state, parent: document.body });
+    return view.dom;
+  }
+
+  it("shows the diagram", async () => {
+    const dom = open("flowchart LR\n A --> B");
+    await vi.waitFor(() => expect(dom.querySelector(".cm-mermaid-container svg")).not.toBeNull());
+  });
+
+  it("shows where a mistake is", async () => {
+    const dom = open("flowchart LR\n A --> B\n B -->> C ]");
+    await vi.waitFor(() => expect(dom.querySelector(".cm-mermaid-error")).not.toBeNull());
+    const message = dom.querySelector(".cm-mermaid-error")!.textContent!;
+    expect(message).toContain("line 3");
+    expect(message).toContain("B -->> C ]");
+  });
+});

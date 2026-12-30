@@ -94,6 +94,7 @@ Live Preview is implemented with WKWebView + CodeMirror 6.
 |---------|---------|
 | CodeMirror 6 | Live Preview editor engine |
 | mermaid | Mermaid diagram rendering |
+| cytoscape, cytoscape-cose-bilkent | Placement of mindmap nodes (`mermaidMindmapLayout.ts`) |
 | turndown | HTML → Markdown conversion (Smart Paste) |
 | @excalidraw/excalidraw | Excalidraw diagram editor |
 
