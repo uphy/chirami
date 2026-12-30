@@ -3,6 +3,7 @@ import { ChangeSet, EditorSelection, EditorState, Line, Prec, Text, Transaction,
 import { EditorView, KeyBinding, ViewPlugin, ViewUpdate } from "@codemirror/view";
 import { insertNewlineContinueMarkupCommand } from "@codemirror/lang-markdown";
 import { postToSwift } from "../bridge";
+import { urlOfNode, withScheme } from "./linkDestination";
 import { wikiLinkTargetAtPosition } from "./wikilink";
 import {
   cursorCjkWordLeft,
@@ -321,13 +322,13 @@ function linkUrlAtPosition(view: EditorView, pos: number): string | null {
       let child = n.firstChild;
       while (child) {
         if (child.name === "URL") {
-          return view.state.sliceDoc(child.from, child.to);
+          return urlOfNode(child, view.state.sliceDoc(child.from, child.to));
         }
         child = child.nextSibling;
       }
     }
     if (n.name === "URL") {
-      return view.state.sliceDoc(n.from, n.to);
+      return urlOfNode(n, view.state.sliceDoc(n.from, n.to));
     }
   }
   return null;
@@ -335,10 +336,8 @@ function linkUrlAtPosition(view: EditorView, pos: number): string | null {
 
 export function openLink(url: string | null | undefined): boolean {
   if (!url) return false;
-  // GFM autolinks like "www.example.com" carry no scheme; Swift's URL(string:)
-  // cannot open them, so default to https.
-  const normalized = /^www\./i.test(url) ? `https://${url}` : url;
-  postToSwift({ type: "openLink", url: normalized });
+  // Swift cannot open "www.example.com", so default to https.
+  postToSwift({ type: "openLink", url: withScheme(url) });
   return true;
 }
 
@@ -385,6 +384,7 @@ export const chiramiKeymap: KeyBinding[] = [
   { key: "Mod-i", run: (view) => toggleEmphasis(view, "*") },
   { key: "Mod-l", run: toggleTaskAtCursor },
   { key: "Mod-Enter", run: openLinkAtCursor },
+  { key: "Alt-Enter", run: openLinkAtCursor },
   { key: "Mod-[", run: foldCode },
   { key: "Mod-]", run: unfoldCode },
   { key: "Mod-Shift-[", run: foldAll },
