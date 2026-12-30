@@ -36,6 +36,10 @@ class NoteWindowController: NSWindowController, NSWindowDelegate, EditorContextP
     private var fadeInTimeoutTask: Task<Void, Never>?
     nonisolated(unsafe) private var warpEventMonitor: Any?
     nonisolated(unsafe) private var shortcutEventMonitor: Any?
+    /// Set when `show()` moved the pointer onto this note from another display:
+    /// where the pointer was, and where it was moved to. `hide()` uses it to
+    /// put the pointer back.
+    private var pointerWarp: (origin: CGPoint, warpedTo: CGPoint)?
 
     var isVisible: Bool { window?.isVisible ?? false }
 
@@ -63,13 +67,7 @@ class NoteWindowController: NSWindowController, NSWindowDelegate, EditorContextP
         panel.isMovableByWindowBackground = true
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         panel.level = note.alwaysOnTop ? .floating : .normal
-        // `transparency` applies to the background only (see NoteWebView
-        // .setBackgroundAlpha); the window's own alpha is reserved for the
-        // show/hide fade so note text never becomes translucent.
-        panel.alphaValue = 1
-        panel.isOpaque = false
-        panel.backgroundColor = NoteWindowController.defaultPanelBackground
-            .withAlphaComponent(note.transparency)
+        panel.setPaper(color: NoteWindowController.defaultPanelBackground, opacity: note.transparency)
         panel.isRestorable = false
 
         panel.standardWindowButton(.miniaturizeButton)?.isHidden = true
@@ -193,8 +191,16 @@ class NoteWindowController: NSWindowController, NSWindowDelegate, EditorContextP
     static let defaultPanelBackground: NSColor = NSColor(name: nil) { appearance in
         let isDark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
         return isDark
-            ? NSColor(red: 77/255, green: 71/255, blue: 38/255, alpha: 1.0)    // --chirami-bg dark
-            : NSColor(red: 255/255, green: 245/255, blue: 184/255, alpha: 1.0) // --chirami-bg light
+            ? NSColor(red: 49/255, green: 41/255, blue: 27/255, alpha: 1.0)    // --chirami-bg dark
+            : NSColor(red: 255/255, green: 244/255, blue: 189/255, alpha: 1.0) // --chirami-bg light
+    }
+
+    /// Background colour without transparency. Before the window is first shown, only the theme name is known.
+    var paperColor: NSColor {
+        guard let panel = window as? NotePanel, hasBecomeReadyOnce else {
+            return ThemeColors.builtInPaperColor(theme: note.theme, appearance: window?.effectiveAppearance)
+        }
+        return panel.paperColor
     }
 
     // MARK: - Visibility
@@ -254,6 +260,7 @@ class NoteWindowController: NSWindowController, NSWindowDelegate, EditorContextP
             // Always make key explicitly. showWindow(nil) calls orderFront (not
             // makeKeyAndOrderFront) for floating panels, so becomeKey never fires.
             panel.makeKeyAndOrderFront(nil)
+            warpPointerToPanelIfOnOtherDisplay(panel)
         }
 
         noteStore.setVisible(true, for: note)
@@ -269,11 +276,7 @@ class NoteWindowController: NSWindowController, NSWindowDelegate, EditorContextP
     }
 
     private func performFadeIn() {
-        guard let panel = window as? NotePanel else { return }
-        NSAnimationContext.runAnimationGroup { context in
-            context.duration = 0.2
-            panel.animator().alphaValue = 1
-        }
+        (window as? NotePanel)?.fadeIn()
     }
 
     private func handleWebViewReady() {
@@ -317,6 +320,40 @@ class NoteWindowController: NSWindowController, NSWindowDelegate, EditorContextP
         window.orderFront(nil)
     }
 
+    /// Moves the pointer to the centre of the panel when it sits on another
+    /// display, so the display the user is looking at follows the keyboard
+    /// focus. `cursor` notes open under the pointer and are left alone.
+    private func warpPointerToPanelIfOnOtherDisplay(_ panel: NSPanel) {
+        guard note.position != .cursor else { return }
+        // Keep the original origin when show() runs again before hide().
+        if pointerWarp != nil { return }
+        let pointer = NSEvent.mouseLocation
+        let displayFrames = NSScreen.screens.map(\.frame)
+        guard let target = PointerWarp.warpTarget(
+            pointer: pointer, windowFrame: panel.frame, displayFrames: displayFrames
+        ) else { return }
+        guard PointerWarp.warp(toCocoa: target) else {
+            logger.warning("Failed to warp pointer to note \(self.note.id, privacy: .public)")
+            return
+        }
+        pointerWarp = (origin: pointer, warpedTo: target)
+        logger.debug("Warped pointer to note \(self.note.id, privacy: .public) on another display")
+    }
+
+    /// Puts the pointer back where it was before `show()` moved it, unless the
+    /// user has moved it since.
+    private func restorePointerIfWarped() {
+        guard let warp = pointerWarp else { return }
+        pointerWarp = nil
+        guard PointerWarp.shouldRestore(
+            current: NSEvent.mouseLocation,
+            warpedTo: warp.warpedTo,
+            origin: warp.origin,
+            displayFrames: NSScreen.screens.map(\.frame)
+        ) else { return }
+        PointerWarp.warp(toCocoa: warp.origin)
+    }
+
     private func screenForCursor() -> NSScreen? {
         let cursorLocation = NSEvent.mouseLocation
         for screen in NSScreen.screens where NSMouseInRect(cursorLocation, screen.frame, false) {
@@ -349,21 +386,17 @@ class NoteWindowController: NSWindowController, NSWindowDelegate, EditorContextP
         let wasKey = panel.isKeyWindow
 
         noteStore.setVisible(false, for: note)
+        restorePointerIfWarped()
 
-        NSAnimationContext.runAnimationGroup({ context in
-            context.duration = 0.2
-            panel.animator().alphaValue = 0
-        }, completionHandler: { [weak self] in
-            Task { @MainActor [weak self] in
-                guard let self, self.isFadingOut, self.fadeOutToken == token else { return }
-                self.isFadingOut = false
-                panel.orderOut(nil)
-                panel.alphaValue = 1  // Restore for next show()
-                if wasKey {
-                    NSApp.deactivate()
-                }
+        panel.fadeOut { [weak self] in
+            guard let self, self.isFadingOut, self.fadeOutToken == token else { return }
+            self.isFadingOut = false
+            panel.orderOut(nil)
+            panel.alphaValue = 1  // Restore for next show()
+            if wasKey {
+                NSApp.deactivate()
             }
-        })
+        }
     }
 
     func saveEditorState() {
@@ -403,7 +436,7 @@ class NoteWindowController: NSWindowController, NSWindowDelegate, EditorContextP
         if pathChanged {
             reloadContentForNavigation()
             if !isFadingOut {
-                applyBackgroundTransparency(updated.transparency, to: panel)
+                panel.setPaper(color: panel.paperColor, opacity: updated.transparency)
             }
             panel.level = updated.alwaysOnTop ? .floating : .normal
             return
@@ -411,20 +444,11 @@ class NoteWindowController: NSWindowController, NSWindowDelegate, EditorContextP
 
         // Skip background update during fade-out to avoid interrupting animation
         if !isFadingOut {
-            applyBackgroundTransparency(updated.transparency, to: panel)
+            panel.setPaper(color: panel.paperColor, opacity: updated.transparency)
         }
         panel.title = updated.title
         panel.level = updated.alwaysOnTop ? .floating : .normal
         contentModel.applyNoteMetadata(updated)
-    }
-
-    /// Re-applies the note's transparency to the panel background. The WebView
-    /// side is updated through `contentModel.backgroundAlpha`; this keeps the
-    /// native titlebar colour in sync for the window's current theme colour.
-    private func applyBackgroundTransparency(_ transparency: Double, to panel: NotePanel) {
-        let base = panel.backgroundColor.withAlphaComponent(1)
-        panel.isOpaque = false
-        panel.backgroundColor = base.withAlphaComponent(transparency)
     }
 
     // MARK: - NSWindowDelegate
@@ -938,7 +962,7 @@ class NoteWindowController: NSWindowController, NSWindowDelegate, EditorContextP
         let hostingView = NSHostingView(rootView: rootView)
         hostingView.wantsLayer = true
         hostingView.layer?.backgroundColor = NSColor.clear.cgColor
-        panel.contentView = hostingView
+        panel.setContent(hostingView)
         debugLogContentViewIfNeeded(panel: panel, hostingView: hostingView)
     }
 

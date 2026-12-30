@@ -33,10 +33,6 @@ warp_margin:
   bottom: 8
   left: 8
 
-smart_paste:
-  enabled: true
-  fetch_url_title: true
-
 karabiner:
   variable: chirami_active
   on_focus: 1
@@ -86,7 +82,6 @@ notes:
 | `drag_modifier` | string | `command` | Modifier key for window dragging. Allowed: `command`, `option`, `shift`, `control`. |
 | `warp_modifier` | string | `ctrl+option` | Modifier key combination for window manipulation shortcuts. It applies to Window Warp (`H`/`J`/`K`/`L` or arrow keys) and window scaling (`=` / `-`). Specify modifiers joined with `+` (e.g. `ctrl+option`, `command+shift`). Allowed tokens: `ctrl`/`control`, `option`/`opt`, `command`/`cmd`, `shift`. If this conflicts with built-in `Cmd+=` / `Cmd+-`, the font shortcuts win. |
 | `warp_margin` | object | `{top: 8, right: 8, bottom: 8, left: 8}` | Display-edge gaps used by Window Warp, window scaling clamp, and cursor-positioned note clamp. Values are in points. |
-| `smart_paste` | object | — | Smart Paste configuration. See [Smart Paste](advanced.md#smart-paste). |
 | `karabiner` | object | — | Karabiner-Elements integration. See [Karabiner](advanced.md#karabiner-elements-integration). |
 | `wikilink` | object | — | Default `[[wiki link]]` resolution and open command. See [Wiki Links](#wiki-links). |
 | `notes` | array | `[]` | List of Registered Note configurations. |
@@ -101,7 +96,7 @@ Each entry in `notes` configures one Registered Note — a sticky note window ma
 | `mode` | string | `periodic` | no | Resolution mode for template-path notes (`path` containing `{...}`): `periodic` resolves to the current date; `stream` resolves to the lexicographically latest matching file. `stream` requires a `{...}` placeholder in the filename component, and the filename may additionally include one `*` wildcard. See [Stream Notes](advanced.md#stream-notes). |
 | `title` | string | filename | no | Window title shown in the title bar. |
 | `theme` | string | — | no | Theme name, applied to the note via the `data-chirami-theme` attribute. Built-in: `yellow`, `blue`, `green`, `pink`, `purple`, `gray`. Custom themes defined in `appearance.css_file` are also accepted. See [CSS Theming](css-theming.md). |
-| `transparency` | number | `0.9` | no | Window opacity (0.0–1.0). |
+| `transparency` | number | `0.9` | no | Opacity of the note background (0.0–1.0). What is behind the note is blurred; at `1.0` it is hidden, and at `0.0` the note has no background at all. Notes are always opaque while **Reduce transparency** is on in the macOS accessibility settings. |
 | `hotkeys` | array | `[]` | no | Hotkey bindings for this note. Registered Notes support `toggle` and `create`. |
 | `position` | string | `fixed` | no | `fixed` (remembers last position) or `cursor` (appears at mouse cursor). |
 | `always_on_top` | boolean | `true` | no | Whether the note window floats above all other windows. |
@@ -227,12 +222,6 @@ notes:
     wikilink:
       open: ["code", "{{path}}"]
 ```
-
-## Smart Paste
-
-| Field | Type | Default | Description |
-|-------|------|---------|-------------|
-| `smart_paste.enabled` | boolean | `true` | Enable Smart Paste (Cmd+Shift+V). |
 
 ## Karabiner
 

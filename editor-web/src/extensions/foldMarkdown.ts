@@ -1,5 +1,5 @@
 import { foldEffect, foldedRanges, foldService, unfoldEffect } from "@codemirror/language";
-import { EditorState } from "@codemirror/state";
+import { EditorState, type StateEffect } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { postToSwift } from "../bridge";
 import { hasCapability } from "../capabilities";
@@ -80,14 +80,18 @@ export function computeFoldRange(
   return headingFoldRange(state, lineFrom) ?? listFoldRange(state, lineFrom);
 }
 
+/** Folds exactly the given lines and unfolds everything else. */
 export function applyFoldingFromLines(view: EditorView, lines: number[]) {
-  const effects = [];
+  const wanted = new Map<string, { from: number; to: number }>();
   for (const lineNum of lines) {
     const range = computeFoldRange(view.state, lineNum);
-    if (range) {
-      effects.push(foldEffect.of(range));
-    }
+    if (range) wanted.set(`${range.from}-${range.to}`, range);
   }
+  const effects: StateEffect<{ from: number; to: number }>[] = [];
+  foldedRanges(view.state).between(0, view.state.doc.length, (from, to) => {
+    if (!wanted.delete(`${from}-${to}`)) effects.push(unfoldEffect.of({ from, to }));
+  });
+  for (const range of wanted.values()) effects.push(foldEffect.of(range));
   if (effects.length > 0) {
     view.dispatch({ effects });
     lastFoldedKey = [...lines].sort((a, b) => a - b).join(",");

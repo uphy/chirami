@@ -117,6 +117,15 @@ class WindowManager: ObservableObject {
         controllers[noteId]?.isVisible ?? false
     }
 
+    func paperColor(noteId: String) -> NSColor {
+        controllers[noteId]?.paperColor ?? NoteWindowController.defaultPanelBackground
+    }
+
+    /// Redraws the note list, which shows the colour of each note.
+    func paperColorDidChange() {
+        objectWillChange.send()
+    }
+
     func saveAllEditorStates() {
         let snapshots = controllers.values.map { $0.editorStateSnapshot }
         AppState.shared.update { state in

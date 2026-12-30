@@ -97,20 +97,12 @@ class DisplayWindowController: NSObject, NSWindowDelegate, EditorContextProvider
         if visible {
             panel.alphaValue = 0
             panel.orderFront(nil)
-            NSAnimationContext.runAnimationGroup { context in
-                context.duration = 0.2
-                panel.animator().alphaValue = 1
-            }
+            panel.fadeIn()
         } else {
-            NSAnimationContext.runAnimationGroup({ context in
-                context.duration = 0.2
-                panel.animator().alphaValue = 0
-            }, completionHandler: { [weak self] in
-                Task { @MainActor in
-                    self?.panel.orderOut(nil)
-                    self?.panel.alphaValue = 1
-                }
-            })
+            panel.fadeOut { [weak self] in
+                self?.panel.orderOut(nil)
+                self?.panel.alphaValue = 1
+            }
         }
     }
 
@@ -264,7 +256,7 @@ class DisplayWindowManager {
         let hostingView = NSHostingView(rootView: contentView)
         hostingView.wantsLayer = true
         hostingView.layer?.backgroundColor = NSColor.clear.cgColor
-        panel.contentView = hostingView
+        panel.setContent(hostingView)
         let controller = DisplayWindowController(
             panel: panel,
             contentModel: contentModel,
