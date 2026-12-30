@@ -124,6 +124,8 @@ describe("Option+Enter", () => {
     ["a link in a task", "- [ ] see [te|xt](https://example.com/)", "https://example.com/"],
     ["an autolink", "<https://exa|mple.com/>", "https://example.com/"],
     ["a bare URL", "see https://exa|mple.com/", "https://example.com/"],
+    ["a link before the caret", "[text](https://example.com/)|", "https://example.com/"],
+    ["a bare URL before the caret", "- [ ] https://example.com/|", "https://example.com/"],
     ["a wiki link", "[[Pa|ge#Heading]]", "wiki:Page#Heading"],
     ["a wiki link in a task", "- [x] [[Pa|ge]]", "wiki:Page"],
   ])("opens %s, like Cmd+Enter", (_name, doc, url) => {
