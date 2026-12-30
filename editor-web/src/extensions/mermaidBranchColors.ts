@@ -67,7 +67,7 @@ export function darkBranchColors(theme: ResolvedTheme, lift = 0): string[] {
   return scale(theme, Math.min(BRANCH_CONTRAST.max, Math.max(BRANCH_CONTRAST.min, target)), lift);
 }
 
-/** The same for the curves of a radar chart: lines with no text on them, so they can be lighter. */
+/** The same for the curves of a radar chart and the sets of a venn diagram, which are lines, so they can be lighter. */
 export function darkCurveColors(theme: ResolvedTheme): string[] {
   return scale(theme, contrast(theme.bg, theme.text) / 2);
 }

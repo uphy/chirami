@@ -27,7 +27,8 @@ function median(values: number[]): number {
  * month, so a date that is still too close to the one before it goes as well.
  */
 export function withoutOverlaps<T extends Tick>(ticks: readonly T[]): T[] {
-  if (ticks.length < 2) return [...ticks];
+  const overlaps = (tick: Tick, i: number) => i > 0 && tick.x - ticks[i - 1].x < (tick.width + ticks[i - 1].width) / 2;
+  if (!ticks.some(overlaps)) return [...ticks];
   const distance = median(ticks.slice(1).map((tick, i) => Math.abs(tick.x - ticks[i].x)));
   const width = Math.max(...ticks.map((tick) => tick.width));
   // Ticks can share a pixel when a chart has very many of them.

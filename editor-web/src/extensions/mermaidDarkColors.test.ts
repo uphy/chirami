@@ -31,6 +31,7 @@ describe("on a dark note", () => {
     ["timeline", "timeline\n section A\n  2024 : a : b\n section B\n  2025 : c"],
     ["kanban", "kanban\n a[A]\n  t[T]\n b[B]\n  u[U]"],
     ["treemap", 'treemap-beta\n"S"\n  "a": 10\n"T"\n  "b": 20'],
+    ["venn", 'venn-beta\n set A["A"]\n set B["B"]\n union A,B["C"]'],
     ["radar", 'radar-beta\n axis a["A"], b["B"], c["C"]\n curve x["X"]{1,2,3}'],
   ])("%s", (_name, code) => {
     it.each([["green", green], ["gray", gray], ["low contrast", lowContrast]])("has nothing black: %s", async (_theme, theme) => {
@@ -79,6 +80,13 @@ describe("on a dark note", () => {
     const ours = branchColors(await draw(map, green));
     const colors = shapeColors(await draw(config + map, green));
     expect(ours.filter((color) => colors.has(color))).toEqual([]);
+  });
+
+  it("leaves alone a diagram that turns dark mode off", async () => {
+    const vars = 'background: "#ffffff"\n    primaryColor: "#ffdddd"\n    primaryTextColor: "#222222"';
+    const code = `---\nconfig:\n  themeVariables:\n    darkMode: false\n    ${vars}\n---\nmindmap\n r\n  a\n  b\n  c`;
+    // The pink of the nodes, 25 points darker and with the hue turned.
+    expect(branchColors(await draw(code, green))).toContain("#ffae5d");
   });
 
   it("is not misled by the name of another diagram, or by the word theme", async () => {

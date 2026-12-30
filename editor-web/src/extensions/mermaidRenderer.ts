@@ -108,18 +108,21 @@ mermaid.initialize({ startOnLoad: false, theme: "neutral" });
 
 /**
  * The colors that Mermaid would make black on a dark note. None for a diagram that
- * names a theme of its own, as they would replace the colors of that theme.
+ * names a theme of its own or turns dark mode off, as they would replace its colors.
  */
 async function darkColors(code: string, theme: ResolvedTheme): Promise<InitializeConfig["themeVariables"]> {
   const parsed = await mermaid.parse(code, { suppressErrors: true });
   if (!parsed) return undefined;
-  const { theme: shared, [parsed.diagramType]: own } = parsed.config as Record<string, unknown>;
-  const named = (own as { theme?: unknown } | undefined)?.theme ?? shared;
-  if (named !== undefined && named !== "base") return undefined;
+  const { theme: shared, themeVariables, [parsed.diagramType]: own } = parsed.config as Record<string, unknown>;
+  const named = (own as { theme?: unknown } | undefined)?.theme ?? shared ?? "base";
+  const { darkMode } = (themeVariables ?? {}) as { darkMode?: unknown };
+  if (named !== "base" || darkMode === false || darkMode === "false") return undefined;
   switch (parsed.diagramType) {
     case "radar":
       // The rings are laid over each other, and would add up to a grey as light as the curves.
       return { cScale: darkCurveColors(theme), radar: { graticuleOpacity: 0.08 } };
+    case "venn":
+      return Object.fromEntries(darkCurveColors(theme).slice(0, 8).map((color, i) => [`venn${i + 1}`, color]));
     case "kanban":
       // Mermaid draws the columns 10 points darker than these.
       return { cScale: darkBranchColors(theme, 0.1) };

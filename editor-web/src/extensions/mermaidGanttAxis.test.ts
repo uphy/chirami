@@ -70,6 +70,12 @@ describe("withoutOverlaps", () => {
     expect(shown(0, 20, 40, 60)).toEqual([0, 20, 40, 60]);
   });
 
+  it("keeps dates of unequal width that do not overlap", () => {
+    // The wide ones have narrow ones next to them, as Wednesday has.
+    const ticks = [0, 25, 50, 75].map((x, i) => ({ x, label: String(x), width: i % 2 ? 30 : 18 }));
+    expect(withoutOverlaps(ticks)).toEqual(ticks);
+  });
+
   it("keeps every second or third date", () => {
     expect(shown(0, 15, 30, 45, 60)).toEqual([0, 30, 60]);
     expect(shown(0, 9, 18, 27, 36, 45, 54)).toEqual([0, 27, 54]);
