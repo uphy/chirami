@@ -3,6 +3,7 @@ import { postToSwift, exposeApi } from "./bridge";
 import { applyCapabilities } from "./capabilities";
 import { debounce, setWindowActiveEffect } from "./extensions/utils";
 import { applyFoldingFromLines } from "./extensions/foldMarkdown";
+import { renumberAfterComposition } from "./extensions/orderedListRenumber";
 import { pasteTransaction } from "./extensions/smartPaste";
 import { Transaction } from "@codemirror/state";
 
@@ -48,7 +49,10 @@ function syncCompositionClass(): void {
   view.dom.classList.toggle("chirami-ime-composing", isCompositionActive());
 }
 
-function flushDeferredDecorations(): void {
+// Does what had to wait for the end of a composition.
+function finishComposition(): void {
+  const renumbering = renumberAfterComposition(view.state);
+  if (renumbering) view.dispatch(renumbering);
   // livePreview defers rebuilds while IME composition is active. Trigger a no-op
   // transaction after composition ends so pending decorations are recomputed even
   // when no further document change occurs.
@@ -57,23 +61,23 @@ function flushDeferredDecorations(): void {
   });
 }
 
-function scheduleDeferredDecorationFlush(attempt = 0): void {
+function scheduleFinishComposition(attempt = 0): void {
   window.setTimeout(() => {
     if (isCompositionActive()) {
       if (attempt < POST_COMPOSITION_RETRY_LIMIT) {
-        scheduleDeferredDecorationFlush(attempt + 1);
+        scheduleFinishComposition(attempt + 1);
       }
       return;
     }
     syncCompositionClass();
-    flushDeferredDecorations();
+    finishComposition();
   }, 0);
 }
 
 function resetCompositionState(): void {
   compositionDepth = 0;
   syncCompositionClass();
-  scheduleDeferredDecorationFlush();
+  scheduleFinishComposition();
 }
 
 // Composition inside a table cell input is managed by its edit session;
@@ -123,7 +127,7 @@ view.contentDOM.addEventListener("keydown", (e) => {
   if (compositionDepth > 0 && !view.composing) {
     compositionDepth = 0;
     syncCompositionClass();
-    flushDeferredDecorations();
+    finishComposition();
   }
 }, true);
 
