@@ -252,6 +252,16 @@ describe("list numbers and compositions", () => {
     expect(doc()).toContain("か");
   });
 
+  it("leaves a note alone that became read-only in the meantime", async () => {
+    open(JOINED);
+    const end = await compose("か");
+    end();
+    window.chirami.setReadOnly(true);
+    await settle();
+    window.chirami.setReadOnly(false);
+    expect(doc()).toBe("1. a\n2. b\nか\n5. c\n6. d\n");
+  });
+
   it("saves the new numbers", async () => {
     open(JOINED);
     const end = await compose("k", "か");

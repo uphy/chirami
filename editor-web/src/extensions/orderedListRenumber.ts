@@ -188,7 +188,7 @@ const composedEdit = StateField.define<{ startState: EditorState; changes: Chang
 export function renumberAfterComposition(state: EditorState): TransactionSpec | null {
   const edit = state.field(composedEdit);
   // A cancelled composition can leave the text as it was.
-  if (!edit || edit.startState.doc.eq(state.doc)) return null;
+  if (!edit || state.readOnly || edit.startState.doc.eq(state.doc)) return null;
   const changes = renumberEdit(edit.startState, edit.changes, state, null);
   // The history adds this user event to the previous one no matter how long ago
   // that was, so that one undo reverts the text and the numbers.
