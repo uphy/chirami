@@ -176,7 +176,7 @@ describe("in a note", () => {
     vi.stubGlobal("getComputedStyle", (el: Element) => {
       const name = /^var\(--chirami-([\w-]+)/.exec((el as HTMLElement).style.color)?.[1];
       const style = getComputedStyle.call(window, el);
-      return name ? Object.create(style, { color: { value: colors[name] ?? "" } }) : style;
+      return name ? { color: colors[name] ?? "", fontFamily: style.fontFamily } : style;
     });
     setTheme("rgb(255, 245, 184)", "rgb(1, 2, 3)");
     const dom = open("flowchart LR\n A --> B");
