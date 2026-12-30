@@ -5,11 +5,9 @@ import { EditorView } from "@codemirror/view";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { diagramLinkUrl } from "./diagramLinks";
 
-// Mermaid needs a real layout engine; this is the markup it produces.
+// Any markup a diagram may hold; mermaid.test.ts clicks the links Mermaid draws.
 const rendered = vi.hoisted(() => ({ svg: "" }));
-vi.mock("mermaid", () => ({
-  default: { initialize: () => {}, render: async () => ({ svg: rendered.svg }) },
-}));
+vi.mock("./mermaidRenderer", () => ({ drawDiagram: async () => ({ svg: rendered.svg }) }));
 
 describe("diagramLinkUrl", () => {
   it.each([

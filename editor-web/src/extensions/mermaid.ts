@@ -6,8 +6,8 @@ import {
   EditorView,
   WidgetType,
 } from "@codemirror/view";
-import mermaid from "mermaid";
 import { handleDiagramClick } from "./diagramLinks";
+import { type ResolvedTheme, drawDiagram } from "./mermaidRenderer";
 import { CodeBlockSizeOptions, applySizeOptions, cursorLineFromState, makeDecorationField, parseCodeBlockInfo, sizeOptionsEq } from "./utils";
 
 // ---------------------------------------------------------------------------
@@ -84,17 +84,6 @@ function relativeLuminance(color: RGBA): number {
   return (0.2126 * color.r + 0.7152 * color.g + 0.0722 * color.b) / 255;
 }
 
-interface ResolvedTheme {
-  isDark: boolean;
-  bg: string;
-  text: string;
-  accent: string;
-  muted: string;
-  surface: string;
-  surfaceStrong: string;
-  fontFamily: string;
-}
-
 /**
  * Resolves the note theme colors from CSS custom properties.
  * Uses a probe element so that color-mix() / var() chains are computed
@@ -139,67 +128,36 @@ function resolveTheme(): ResolvedTheme | null {
   }
 }
 
-let appliedThemeKey = "";
+let noteTheme: ResolvedTheme | null = null;
 
-/** Re-initializes mermaid when the resolved note theme has changed. */
-function syncMermaidTheme(): boolean {
+/** Reads the theme of the note again; returns whether it has changed. */
+function syncNoteTheme(): boolean {
   const theme = resolveTheme();
-  if (!theme) return false;
-  const key = JSON.stringify(theme);
-  if (key === appliedThemeKey) return false;
-  appliedThemeKey = key;
-
-  mermaid.initialize({
-    startOnLoad: false,
-    theme: "base",
-    themeVariables: {
-      darkMode: theme.isDark,
-      background: theme.bg,
-      fontFamily: theme.fontFamily,
-      // Nodes
-      primaryColor: theme.surface,
-      primaryTextColor: theme.text,
-      primaryBorderColor: theme.muted,
-      secondaryColor: theme.surfaceStrong,
-      secondaryTextColor: theme.text,
-      tertiaryColor: theme.bg,
-      tertiaryTextColor: theme.text,
-      // Text and lines
-      textColor: theme.text,
-      lineColor: theme.muted,
-      // Edge labels / notes / clusters
-      edgeLabelBackground: theme.bg,
-      noteBkgColor: theme.surfaceStrong,
-      noteTextColor: theme.text,
-      noteBorderColor: theme.muted,
-      clusterBkg: theme.surfaceStrong,
-      clusterBorder: theme.muted,
-      titleColor: theme.accent,
-    },
-  });
+  if (!theme || JSON.stringify(theme) === JSON.stringify(noteTheme)) return false;
+  noteTheme = theme;
   return true;
 }
 
-// Initial configuration (overridden by syncMermaidTheme before each render).
-mermaid.initialize({ startOnLoad: false, theme: "neutral" });
-
 /** Live diagram containers, re-rendered when the theme changes. */
-const liveDiagrams = new Map<HTMLElement, { code: string; view: EditorView }>();
+const liveDiagrams = new Map<HTMLElement, { code: string; view: EditorView; drawing?: string }>();
 
 function renderDiagram(container: HTMLElement, code: string, view: EditorView): void {
-  syncMermaidTheme();
+  syncNoteTheme();
   // mermaid.render() requires a unique id for internal element creation
   const id = `mermaid-widget-${crypto.randomUUID()}`;
-  mermaid
-    .render(id, code)
+  // Drawings may finish in another order than they started. Only the last one counts.
+  const live = liveDiagrams.get(container);
+  if (live) live.drawing = id;
+  const isCurrent = () => liveDiagrams.get(container)?.drawing === id;
+  drawDiagram(id, code, noteTheme, view.contentDOM.clientWidth)
     .then(({ svg }) => {
-      if (container.isConnected || liveDiagrams.has(container)) {
+      if (isCurrent()) {
         container.innerHTML = svg;
         view.requestMeasure();
       }
     })
     .catch((err: Error) => {
-      if (container.isConnected || liveDiagrams.has(container)) {
+      if (isCurrent()) {
         container.textContent = err.message;
         container.className = "cm-mermaid-error";
         view.requestMeasure();
@@ -208,7 +166,7 @@ function renderDiagram(container: HTMLElement, code: string, view: EditorView): 
 }
 
 function rerenderLiveDiagrams(): void {
-  if (!syncMermaidTheme()) return;
+  if (!syncNoteTheme()) return;
   for (const [container, { code, view }] of liveDiagrams) {
     renderDiagram(container, code, view);
   }

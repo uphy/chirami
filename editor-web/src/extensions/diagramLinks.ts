@@ -32,6 +32,6 @@ export function handleDiagramClick(event: MouseEvent): void {
   const link = event.target.closest("a");
   if (!link) return;
   event.preventDefault();
-  // Mermaid writes xlink:href on SVG links and href on links inside HTML labels.
+  // An SVG link may carry either attribute, depending on the version of Mermaid.
   openLink(diagramLinkUrl(link.getAttribute("href") ?? link.getAttributeNS(XLINK_NS, "href")));
 }
