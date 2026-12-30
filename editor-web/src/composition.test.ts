@@ -2,6 +2,7 @@
 //
 // What the note looks like after text went in through an input method. main.ts
 // tells the live preview when a composition is over, so this runs all of it.
+import { redo, undo } from "@codemirror/commands";
 import { EditorView } from "@codemirror/view";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -11,13 +12,21 @@ vi.mock("./extensions/mermaid", () => ({ mermaidExtension: [] }));
 
 let view: EditorView;
 const reported: boolean[] = [];
+const saved: string[] = [];
 
 beforeAll(async () => {
   // jsdom has no layout, and CodeMirror asks for the size of text.
   Range.prototype.getClientRects = () => [] as unknown as DOMRectList;
   document.body.innerHTML = '<div id="editor"></div>';
   window.webkit = {
-    messageHandlers: { chirami: { postMessage: (m) => { if (m.type === "imeComposing") reported.push(m.composing); } } },
+    messageHandlers: {
+      chirami: {
+        postMessage: (m) => {
+          if (m.type === "imeComposing") reported.push(m.composing);
+          if (m.type === "contentChanged") saved.push(m.text);
+        },
+      },
+    },
   };
   await import("./main");
   view = EditorView.findFromDOM(document.querySelector<HTMLElement>(".cm-editor")!)!;
@@ -26,6 +35,7 @@ beforeAll(async () => {
 
 beforeEach(() => {
   reported.length = 0;
+  saved.length = 0;
 });
 
 afterEach(async () => {
@@ -157,5 +167,95 @@ describe("during a composition", () => {
     end();
     await settle();
     expect(reported).toEqual([true, false]);
+  });
+});
+
+describe("list numbers and compositions", () => {
+  const doc = () => view.state.doc.toString();
+  /** The document with the caret as "|". */
+  const shown = () => {
+    const { head } = view.state.selection.main;
+    return doc().slice(0, head) + "|" + doc().slice(head);
+  };
+  const type = (text: string) => view.dispatch(view.state.replaceSelection(text), { userEvent: "input.type" });
+  const JOINED = "1. a\n2. b\n|\n5. c\n6. d\n";
+
+  it.each([
+    ["text that joins two lists", JOINED, "か", "1. a\n2. b\nか|\n3. c\n4. d\n"],
+    ["nested", "1. a\n\t1. x\n\t|\n\t4. y\n2. b\n", "か", "1. a\n\t1. x\n\tか|\n\t2. y\n2. b\n"],
+    ["quoted", "> 1. a\n> |\n> 4. b\n", "か", "> 1. a\n> か|\n> 2. b\n"],
+    ["a number before the caret", "9. a\n11. |\n", "か", "9. a\n10. か|\n"],
+    ["a new first number", "|. a\n2. b\n", "3", "3|. a\n4. b\n"],
+    ["one repeated number", "1. a\n1. |\n1. c\n", "か", "1. a\n1. か|\n1. c\n"],
+    ["a list further away", "|\n\npara\n\n1. a\n3. b\n", "か", "か|\n\npara\n\n1. a\n3. b\n"],
+    ["bullets", "- a\n|\n- b\n", "か", "- a\nか|\n- b\n"],
+  ])("numbers them as typing does: %s", async (_name, before, text, after) => {
+    open(before);
+    type(text);
+    expect(shown()).toBe(after);
+    open(before);
+    const end = await compose("k", text);
+    end();
+    await settle();
+    expect(shown()).toBe(after);
+  });
+
+  it("leaves the numbers alone until the composition is over", async () => {
+    open(JOINED);
+    const end = await compose("k", "か", "かn");
+    await settle();
+    expect(doc()).toBe("1. a\n2. b\nかn\n5. c\n6. d\n");
+    end();
+  });
+
+  it("waits for a composition that starts right after another", async () => {
+    open(JOINED);
+    (await compose("か"))();
+    const end = await compose("き");
+    await settle();
+    expect(shown()).toBe("1. a\n2. b\nかき|\n5. c\n6. d\n");
+    end();
+    await settle();
+    expect(shown()).toBe("1. a\n2. b\nかき|\n3. c\n4. d\n");
+  });
+
+  it("changes nothing when the composition is cancelled", async () => {
+    const before = "1. a|\n3. b\n";
+    open(before);
+    const end = await compose("k", "か", "");
+    end();
+    await settle();
+    expect(shown()).toBe(before);
+  });
+
+  it("undoes the text and the numbers in one step, however long the composition took", async () => {
+    open(JOINED);
+    const end = await compose("k", "か");
+    await new Promise((resolve) => setTimeout(resolve, 600));
+    end();
+    await settle();
+    const after = shown();
+    undo(view);
+    expect(shown()).toBe(JOINED);
+    redo(view);
+    expect(doc()).toBe(after.replace("|", ""));
+  });
+
+  it("does not bring numbers back after an undo that came first", async () => {
+    open("1. a\n2. b\n\n5. c\n|\n9. d\n");
+    const end = await compose("か");
+    end();
+    undo(view);
+    await settle();
+    expect(shown()).toBe("1. a\n2. b\n\n5. c\n|\n9. d\n");
+    redo(view);
+    expect(doc()).toContain("か");
+  });
+
+  it("saves the new numbers", async () => {
+    open(JOINED);
+    const end = await compose("k", "か");
+    end();
+    await vi.waitFor(() => expect(saved.at(-1)).toBe("1. a\n2. b\nか\n3. c\n4. d\n"));
   });
 });

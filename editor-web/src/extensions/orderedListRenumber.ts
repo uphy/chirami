@@ -5,9 +5,13 @@
 // on Enter. This filter appends the renumbering to the same transaction, so
 // one undo reverts both.
 //
+// Text from an input method is the exception: changing the document during a
+// composition breaks it. Those edits are collected, and main.ts asks for the
+// numbers once the composition is over (renumberAfterComposition).
+//
 // Scope (deliberately narrow):
 // - only lists touched by the edit;
-// - not for external file updates, undo/redo, or IME composition;
+// - not for external file updates or undo/redo;
 // - lists written with one repeated number ("1. 1. 1.") are left alone;
 // - after Tab / Shift-Tab, numbers that no longer continue a list restart at 1:
 //   only "1." can start a list right below a line of text;
@@ -15,7 +19,7 @@
 //   value wins; otherwise the list keeps the start it had before the edit
 //   (deleting "1. a" turns "2. b / 3. c" into "1. b / 2. c").
 
-import { ChangeSpec, EditorState, Transaction, TransactionSpec } from "@codemirror/state";
+import { ChangeSet, ChangeSpec, EditorState, Extension, StateField, Transaction, TransactionSpec } from "@codemirror/state";
 import type { SyntaxNode, Tree } from "@lezer/common";
 import { documentTree } from "./listContext";
 
@@ -106,25 +110,32 @@ function restartedNumbers(tr: Transaction, oldTree: Tree, tree: Tree): Map<numbe
   return out;
 }
 
+/** Edits that keep the numbers they come with. */
+function keepsNumbers(tr: Transaction): boolean {
+  return tr.isUserEvent("external") || tr.isUserEvent("undo") || tr.isUserEvent("redo");
+}
+
 /** Renumbering changes for `tr` (positions in tr.state.doc), or null. */
 export function renumberChanges(tr: Transaction): ChangeSpec[] | null {
-  if (!tr.docChanged) return null;
-  if (
-    tr.isUserEvent("external") ||
-    tr.isUserEvent("undo") ||
-    tr.isUserEvent("redo") ||
-    tr.isUserEvent("input.type.compose")
-  ) {
-    return null;
-  }
+  if (!tr.docChanged || keepsNumbers(tr) || tr.isUserEvent("input.type.compose")) return null;
+  const restarted = tr.isUserEvent("input.indent")
+    ? restartedNumbers(tr, documentTree(tr.startState), documentTree(tr.state))
+    : null;
+  return renumberEdit(tr.startState, tr.changes, tr.state, restarted);
+}
 
-  const state = tr.state;
+/** Renumbering changes (positions in state.doc) after `edit` turned `startState` into `state`, or null. */
+function renumberEdit(
+  startState: EditorState,
+  edit: ChangeSet,
+  state: EditorState,
+  restarted: ReturnType<typeof restartedNumbers> | null,
+): ChangeSpec[] | null {
   const tree = documentTree(state);
+  const oldTree = documentTree(startState);
   const ranges: { from: number; to: number }[] = [];
-  tr.changes.iterChangedRanges((_fromA, _toA, fromB, toB) => ranges.push({ from: fromB, to: toB }));
+  edit.iterChangedRanges((_fromA, _toA, fromB, toB) => ranges.push({ from: fromB, to: toB }));
 
-  const oldTree = documentTree(tr.startState);
-  const restarted = tr.isUserEvent("input.indent") ? restartedNumbers(tr, oldTree, tree) : null;
   const lists = orderedListsAt(tree, ranges);
   if (lists.length === 0 && !restarted?.size) return null;
 
@@ -143,8 +154,8 @@ export function renumberChanges(tr: Transaction): ChangeSpec[] | null {
     );
     let start = first.number;
     if (!editedFirst) {
-      const oldList = orderedListAt(oldTree, tr.changes.invertedDesc.mapPos(list.from, 1));
-      const oldMarks = oldList ? markersOf(tr.startState, oldList) : [];
+      const oldList = orderedListAt(oldTree, edit.invertedDesc.mapPos(list.from, 1));
+      const oldMarks = oldList ? markersOf(startState, oldList) : [];
       if (oldMarks.length > 0) start = oldMarks[0].number;
     }
 
@@ -158,8 +169,36 @@ export function renumberChanges(tr: Transaction): ChangeSpec[] | null {
   return changes.length > 0 ? changes : null;
 }
 
-export const orderedListRenumber = EditorState.transactionFilter.of((tr): Transaction | readonly (Transaction | TransactionSpec)[] => {
+/** What changed since a composition started, until the numbers are up to date again. */
+const composedEdit = StateField.define<{ startState: EditorState; changes: ChangeSet } | null>({
+  create: () => null,
+  update: (edit, tr) => {
+    if (tr.isUserEvent("input.compose.flush")) return null;
+    if (!tr.docChanged) return edit;
+    if (keepsNumbers(tr)) return null;
+    if (edit) return { startState: edit.startState, changes: edit.changes.compose(tr.changes) };
+    return tr.isUserEvent("input.type.compose") ? { startState: tr.startState, changes: tr.changes } : null;
+  },
+});
+
+/**
+ * The renumbering that text from an input method still needs, or null. Only
+ * for use when no composition is active, followed by "input.compose.flush".
+ */
+export function renumberAfterComposition(state: EditorState): TransactionSpec | null {
+  const edit = state.field(composedEdit);
+  // A cancelled composition can leave the text as it was.
+  if (!edit || edit.startState.doc.eq(state.doc)) return null;
+  const changes = renumberEdit(edit.startState, edit.changes, state, null);
+  // The history adds this user event to the previous one no matter how long ago
+  // that was, so that one undo reverts the text and the numbers.
+  return changes && { changes, userEvent: "input.type.compose" };
+}
+
+const renumberFilter = EditorState.transactionFilter.of((tr): Transaction | readonly (Transaction | TransactionSpec)[] => {
   const changes = renumberChanges(tr);
   if (!changes) return tr;
   return [tr, { changes, sequential: true }];
 });
+
+export const orderedListRenumber: Extension = [composedEdit, renumberFilter];
