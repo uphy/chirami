@@ -369,6 +369,8 @@ export const chiramiKeymap: KeyBinding[] = [
   { key: "Tab", run: indentListItem, shift: dedentListItem },
   // Emacs-style keys that reach the editor raw (not remapped by Karabiner).
   { mac: "Ctrl-a", run: cursorSmartLineStart, shift: selectSmartLineStart },
+  // CodeMirror binds "Ctrl-A" to toggleBlockComment and looks it up before "Shift-Ctrl-a".
+  { mac: "Ctrl-A", run: selectSmartLineStart },
   { mac: "Ctrl-k", run: killLine },
   { key: "Alt-ArrowLeft", run: cursorCjkWordLeft, shift: selectCjkWordLeft },
   { key: "Alt-ArrowRight", run: cursorCjkWordRight, shift: selectCjkWordRight },
