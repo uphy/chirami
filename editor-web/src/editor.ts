@@ -9,7 +9,7 @@ import { EditorView, ViewUpdate, keymap, drawSelection, placeholder } from "@cod
 import { externalContentTransaction } from "./externalContent";
 import { GFM } from "@lezer/markdown";
 import { classHighlighter, tags } from "@lezer/highlight";
-import { chiramiKeymap, openLink, openLinkAtPosition, tightListEnterKeymap, surroundSelectionHandler } from "./extensions/keymap";
+import { chiramiKeymap, openLink, openLinkAtPosition, tightListEnterKeymap, surroundSelection } from "./extensions/keymap";
 import { Highlight, highlightTag } from "./extensions/highlight";
 import { livePreview } from "./extensions/livePreview";
 import { WikiLink } from "./extensions/wikilink";
@@ -169,7 +169,7 @@ export function createEditor(parent: HTMLElement, callbacks: EditorCallbacks): E
       EditorState.tabSize.of(3),
       readOnlyCompartment.of([]),
       Prec.highest(keymap.of(tightListEnterKeymap)),
-      Prec.high(surroundSelectionHandler),
+      surroundSelection,
       keymap.of([
         ...plainPasteKeymap,
         ...chiramiKeymap,
