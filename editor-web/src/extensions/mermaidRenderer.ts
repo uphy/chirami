@@ -2,6 +2,8 @@ import type { ExtensionPlugin } from "@mermaid-js/core";
 import { handDrawn } from "@mermaid-js/plugin-hand-drawn";
 import { math } from "@mermaid-js/plugin-math";
 import mermaid, { type InitializeConfig } from "mermaid";
+import { darkBranchColors, darkCurveColors } from "./mermaidBranchColors";
+import { readableGanttAxis } from "./mermaidGanttAxis";
 import { subgraphLayout } from "./mermaidSubgraphLayout";
 
 /** The colors and the font of a note, as concrete values. */
@@ -93,6 +95,7 @@ void mermaid.registerPlugins([
   math,
   handDrawn,
   withoutIcons,
+  readableGanttAxis,
   [
     { kind: "layout", name: SUBGRAPH_LAYOUT, loader: async () => subgraphLayout },
     { kind: "layout", name: "elk", loader: async () => subgraphLayout },
@@ -103,18 +106,50 @@ void mermaid.registerPlugins([
 // Used while the theme of the note is not known.
 mermaid.initialize({ startOnLoad: false, theme: "neutral" });
 
+/**
+ * The colors that Mermaid would make black on a dark note. None for a diagram that
+ * names a theme of its own or turns dark mode off, as they would replace its colors.
+ */
+async function darkColors(code: string, theme: ResolvedTheme): Promise<InitializeConfig["themeVariables"]> {
+  const parsed = await mermaid.parse(code, { suppressErrors: true });
+  if (!parsed) return undefined;
+  const { theme: shared, themeVariables, [parsed.diagramType]: own } = parsed.config as Record<string, unknown>;
+  const named = (own as { theme?: unknown } | undefined)?.theme ?? shared ?? "base";
+  const { darkMode, borderColorArray } = (themeVariables ?? {}) as Record<string, unknown>;
+  if (named !== "base" || darkMode === false || darkMode === "false") return undefined;
+  switch (parsed.diagramType) {
+    case "radar":
+      // The rings are laid over each other, and would add up to a grey as light as the curves.
+      return { cScale: darkCurveColors(theme), radar: { graticuleOpacity: 0.08 } };
+    case "venn":
+      // Mermaid takes these for the diagram's own, which win over its list of colors.
+      if (borderColorArray) return undefined;
+      return Object.fromEntries(darkCurveColors(theme).slice(0, 8).map((color, i) => [`venn${i + 1}`, color]));
+    case "kanban":
+      // Mermaid draws the columns 10 points darker than these.
+      return { cScale: darkBranchColors(theme, 0.1) };
+    default:
+      return { cScale: darkBranchColors(theme) };
+  }
+}
+
 let appliedTheme: ResolvedTheme | null = null;
 
 /** Draws a diagram that is shown where `availableWidth` pixels are free. */
-export function drawDiagram(
+export async function drawDiagram(
   id: string,
   code: string,
   theme: ResolvedTheme | null,
   availableWidth: number,
 ): Promise<{ svg: string }> {
+  const source = withoutMindmapIcons(code);
+  // Asked before the theme is applied: another diagram may be drawn while this one waits.
+  const colors = theme?.isDark ? await darkColors(source, theme) : undefined;
   if (theme && theme !== appliedTheme) {
     mermaid.initialize(mermaidConfig(theme));
     appliedTheme = theme;
   }
-  return mermaid.render(id, withoutMindmapIcons(code), { config: renderConfig(availableWidth) });
+  const config = renderConfig(availableWidth);
+  if (colors) config.themeVariables = colors;
+  return mermaid.render(id, source, { config });
 }
