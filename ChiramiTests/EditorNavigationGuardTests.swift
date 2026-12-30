@@ -47,10 +47,10 @@ private final class GuardedPage {
     private let directory: URL
 
     init() async throws {
-        // The ";" is there because WebKit escapes it and URL does not.
         directory = FileManager.default.temporaryDirectory.appendingPathComponent("EditorNavigationGuard;\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        let page = directory.appendingPathComponent("index.html")
+        // URL(fileURLWithPath:) keeps the ";" that WebKit reports as "%3B".
+        let page = URL(fileURLWithPath: directory.path + "/index.html")
         try """
         <!DOCTYPE html><title>editor</title>
         <a id="link" href="other.html">x</a><a id="self" href="index.html">x</a>
