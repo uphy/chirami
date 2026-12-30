@@ -1,6 +1,6 @@
 import { syntaxTree, foldCode, unfoldCode, foldAll, unfoldAll } from "@codemirror/language";
-import { EditorSelection, EditorState, Line } from "@codemirror/state";
-import { EditorView, KeyBinding } from "@codemirror/view";
+import { ChangeSet, EditorSelection, EditorState, Line, Prec, Text, Transaction, TransactionSpec } from "@codemirror/state";
+import { EditorView, KeyBinding, ViewPlugin, ViewUpdate } from "@codemirror/view";
 import { insertNewlineContinueMarkupCommand } from "@codemirror/lang-markdown";
 import { postToSwift } from "../bridge";
 import { wikiLinkTargetAtPosition } from "./wikilink";
@@ -157,22 +157,25 @@ function wrapSelection(
   close = open,
   opts: { userEvent?: string; skipEmpty?: boolean } = {}
 ): boolean {
-  const changes = view.state.changeByRange((range) => {
-    if (opts.skipEmpty && range.empty) return { range, changes: [] };
+  view.dispatch(view.state.update(wrapChanges(view.state, open, close, opts.skipEmpty), {
+    scrollIntoView: true,
+    ...(opts.userEvent && { userEvent: opts.userEvent }),
+  }));
+  return true;
+}
+
+function wrapChanges(state: EditorState, open: string, close: string, skipEmpty = false) {
+  return state.changeByRange((range) => {
+    if (skipEmpty && range.empty) return { range, changes: [] };
     // Word selections made with Option-Right include the leading space, and
     // "** bold**" is not emphasis in CommonMark: keep edge whitespace outside.
-    const { from, to } = trimRange(view.state, range.from, range.to);
-    const content = view.state.sliceDoc(from, to);
+    const { from, to } = trimRange(state, range.from, range.to);
+    const content = state.sliceDoc(from, to);
     return {
       changes: { from, to, insert: `${open}${content}${close}` },
       range: EditorSelection.range(from + open.length, to + open.length),
     };
   });
-  view.dispatch(view.state.update(changes, {
-    scrollIntoView: true,
-    ...(opts.userEvent && { userEvent: opts.userEvent }),
-  }));
-  return true;
 }
 
 function trimRange(state: EditorState, from: number, to: number): { from: number; to: number } {
@@ -399,8 +402,98 @@ const SURROUND_PAIRS: Record<string, string> = {
   "=": "=",  // type = twice over a selection to wrap as ==highlight==
 };
 
-export const surroundSelectionHandler = EditorView.inputHandler.of(
-  (view, from, to, text) => {
+/** A composition, from its start until main.ts asks for the surrounding. */
+interface CompositionEdit {
+  startState: EditorState;
+  /** Everything that changed since `startState`. */
+  changes: ChangeSet;
+  /** The document without the text that was selected, and where that text was. */
+  rest: Text;
+  at: number;
+}
+
+/**
+ * Remembers what an input method replaced. Changing the document during a
+ * composition breaks it, so a marker replaces the selection at first, like any
+ * other text.
+ */
+const compositionEdit = ViewPlugin.fromClass(class {
+  edit: CompositionEdit | null = null;
+
+  update(update: ViewUpdate): void {
+    const edit = this.edit;
+    if (!edit) return;
+    for (const tr of update.transactions) {
+      if (!tr.docChanged) continue;
+      // CodeMirror deletes a selection that spans lines before the first text,
+      // and the lists below get new numbers with it.
+      if (edit.changes.empty && tr.annotation(Transaction.userEvent) === "input") {
+        edit.rest = tr.newDoc;
+        edit.at = tr.changes.mapPos(edit.at, -1);
+      }
+      edit.changes = edit.changes.compose(tr.changes);
+    }
+  }
+}, {
+  eventObservers: {
+    // Runs before CodeMirror's own observer, which does that deletion.
+    compositionstart(event, view) {
+      // Table cells have an input of their own.
+      if ((event.target as HTMLElement | null)?.closest?.(".cm-table-cell-input")) return;
+      const { state } = view;
+      const { main } = state.selection;
+      // The previous composition may still be waiting for main.ts. Go on with it
+      // only for more text in the same place.
+      const { edit } = this;
+      if (edit && main.empty && main.head === edit.at + state.doc.length - edit.rest.length) return;
+      this.edit = {
+        startState: state,
+        changes: ChangeSet.empty(state.doc.length),
+        rest: state.doc.replace(main.from, main.to, Text.empty),
+        at: main.from,
+      };
+    },
+  },
+});
+
+/**
+ * Wraps the selection that a composition replaced with a single marker, with
+ * the result that typing the marker has; null when there is nothing to wrap.
+ * Only for use when no composition is active.
+ */
+export function surroundAfterComposition(view: EditorView): TransactionSpec | null {
+  const plugin = view.plugin(compositionEdit);
+  const edit = plugin?.edit;
+  if (!plugin || !edit) return null;
+  plugin.edit = null;
+
+  const { startState, changes, rest, at } = edit;
+  const { state } = view;
+  if (startState.selection.main.empty || changes.empty || state.readOnly) return null;
+  const marker = state.sliceDoc(at, at + 1);
+  const close = SURROUND_PAIRS[marker];
+  // Compare whole documents: next to the same character, the changes do not
+  // tell which of the two is new. This also leaves edits made elsewhere alone.
+  if (!close || !state.doc.eq(rest.replace(at, at, Text.of([marker])))) return null;
+
+  const wrap = startState.update(wrapChanges(startState, marker, close, true), { filter: false });
+  // A click can end the composition; the caret then stays where the click put it.
+  const { main: caret } = state.selection;
+  const caretAtMarker = caret.empty && caret.head === at + 1;
+  return {
+    changes: changes.invert(startState.doc).compose(wrap.changes),
+    ...(caretAtMarker && { selection: wrap.newSelection, scrollIntoView: true }),
+    // Joins the composition in the history: one undo brings the selection back.
+    userEvent: "input.type.compose",
+  };
+}
+
+export const surroundSelection = [
+  compositionEdit,
+  Prec.high(EditorView.inputHandler.of((view, from, to, text) => {
+    // The end of a composition can reach this handler after view.composing is
+    // off, so ask the plugin.
+    if (view.composing || view.plugin(compositionEdit)?.edit) return false;
     if (from === to) return false;
     if (text.length !== 1) return false;
 
@@ -408,5 +501,5 @@ export const surroundSelectionHandler = EditorView.inputHandler.of(
     if (!close) return false;
 
     return wrapSelection(view, text, close, { userEvent: "input.surroundSelection", skipEmpty: true });
-  }
-);
+  })),
+];

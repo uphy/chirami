@@ -3,6 +3,7 @@ import { postToSwift, exposeApi } from "./bridge";
 import { applyCapabilities } from "./capabilities";
 import { debounce, setWindowActiveEffect } from "./extensions/utils";
 import { applyFoldingFromLines } from "./extensions/foldMarkdown";
+import { surroundAfterComposition } from "./extensions/keymap";
 import { renumberAfterComposition } from "./extensions/orderedListRenumber";
 import { pasteTransaction } from "./extensions/smartPaste";
 import { Transaction } from "@codemirror/state";
@@ -51,6 +52,8 @@ function syncCompositionClass(): void {
 
 // Does what had to wait for the end of a composition.
 function finishComposition(): void {
+  const surrounding = surroundAfterComposition(view);
+  if (surrounding) view.dispatch(surrounding);
   const renumbering = renumberAfterComposition(view.state);
   if (renumbering) view.dispatch(renumbering);
   // livePreview defers rebuilds while IME composition is active. Trigger a no-op
@@ -86,8 +89,11 @@ function isFromTableCellInput(e: Event): boolean {
   return !!(e.target as HTMLElement | null)?.closest?.(".cm-table-cell-input");
 }
 
+let missedEndTimer: number | undefined;
+
 view.contentDOM.addEventListener("compositionstart", (e) => {
   if (isFromTableCellInput(e)) return;
+  window.clearTimeout(missedEndTimer);
   compositionDepth += 1;
   syncCompositionClass();
 });
@@ -95,6 +101,20 @@ view.contentDOM.addEventListener("compositionstart", (e) => {
 view.contentDOM.addEventListener("compositionend", (e) => {
   if (isFromTableCellInput(e)) return;
   resetCompositionState();
+});
+
+// WebKit can end a composition without a compositionend, for example when the
+// text around it was redrawn. The text then arrives as "insertText", and
+// CodeMirror's own workaround ends the composition 20 ms later.
+view.contentDOM.addEventListener("beforeinput", (e) => {
+  if (isFromTableCellInput(e)) return;
+  if (e.inputType !== "insertText" || compositionDepth === 0) return;
+  window.clearTimeout(missedEndTimer);
+  missedEndTimer = window.setTimeout(() => {
+    if (compositionDepth === 0 || view.composing) return;
+    resetCompositionState();
+    reportComposing(false);
+  }, 30);
 });
 
 view.contentDOM.addEventListener("blur", () => {

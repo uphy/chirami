@@ -46,20 +46,39 @@ afterEach(async () => {
 /** Time for the timers that run after a composition. */
 const settle = () => new Promise((resolve) => setTimeout(resolve, 80));
 
-/** Shows `doc` with the caret at `|`, as after a click. */
+/** Shows `doc` with the caret at `|`, or what is between « and » selected, as after a click. */
 function open(doc: string): void {
   window.chirami.setContent("");
-  window.chirami.setContent(doc.replace("|", ""));
+  window.chirami.setContent(doc.replace(/[|«»]/g, ""));
   window.chirami.focus();
-  view.dispatch({ selection: { anchor: doc.indexOf("|") }, userEvent: "select.pointer" });
+  const anchor = doc.search(/[|«]/);
+  const head = doc.includes("«") ? doc.indexOf("»") - 1 : anchor;
+  view.dispatch({ selection: { anchor, head }, userEvent: "select.pointer" });
+}
+
+/** The document with the caret as "|", or the selection between « and ». */
+function shown(): string {
+  const doc = view.state.doc.toString();
+  const { from, to, empty } = view.state.selection.main;
+  if (empty) return doc.slice(0, from) + "|" + doc.slice(from);
+  return doc.slice(0, from) + "«" + doc.slice(from, to) + "»" + doc.slice(to);
+}
+
+/** Types one character the way the page gets it when no input method is involved. */
+function typeKey(text: string): void {
+  const { from, to } = view.state.selection.main;
+  const insert = () => view.state.update(view.state.replaceSelection(text), { userEvent: "input.type" });
+  if (!view.state.facet(EditorView.inputHandler).some((h) => h(view, from, to, text, insert))) view.dispatch(insert());
 }
 
 /** Writes into the page the way WebKit does; returns the function that ends the composition. */
 async function compose(...steps: string[]): Promise<() => void> {
   const fire = (type: string) => view.contentDOM.dispatchEvent(new CompositionEvent(type, { bubbles: true }));
-  const caret = view.state.selection.main.head;
-  const doc = view.state.doc.toString();
+  const { from: caret } = view.state.selection.main;
   fire("compositionstart");
+  // CodeMirror has deleted a selection that spans lines by now.
+  const selected = view.state.selection.main.to - caret;
+  const doc = view.state.doc.toString();
   const { node, offset } = view.domAtPos(caret);
   let text: Text;
   let start = 0;
@@ -70,11 +89,11 @@ async function compose(...steps: string[]): Promise<() => void> {
     text = document.createTextNode("");
     node.insertBefore(text, node.childNodes[offset] ?? null);
   }
-  const [before, after] = [text.data.slice(0, start), text.data.slice(start)];
+  const [before, after] = [text.data.slice(0, start), text.data.slice(start + selected)];
   for (const typed of steps) {
     text.data = before + typed + after;
     document.getSelection()!.collapse(text, start + typed.length);
-    await vi.waitFor(() => expect(view.state.doc.toString()).toBe(doc.slice(0, caret) + typed + doc.slice(caret)));
+    await vi.waitFor(() => expect(view.state.doc.toString()).toBe(doc.slice(0, caret) + typed + doc.slice(caret + selected)));
   }
   return () => fire("compositionend");
 }
@@ -160,6 +179,17 @@ describe("during a composition", () => {
     view.contentDOM.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true }));
   });
 
+  it("notices an end that was only reported as typed text", async () => {
+    open("a «word» b\n");
+    await compose("*");
+    view.contentDOM.dispatchEvent(new InputEvent("beforeinput", { inputType: "insertText", data: "*", bubbles: true }));
+    // CodeMirror does this by itself in WebKit.
+    (view as unknown as { inputState: { composing: number } }).inputState.composing = -1;
+    await settle();
+    expect(reported).toEqual([true, false]);
+    expect(shown()).toBe("a *«word»* b\n");
+  });
+
   it("tells the app when Escape belongs to the input method", async () => {
     open("|\n");
     const end = await compose("か");
@@ -172,11 +202,6 @@ describe("during a composition", () => {
 
 describe("list numbers and compositions", () => {
   const doc = () => view.state.doc.toString();
-  /** The document with the caret as "|". */
-  const shown = () => {
-    const { head } = view.state.selection.main;
-    return doc().slice(0, head) + "|" + doc().slice(head);
-  };
   const type = (text: string) => view.dispatch(view.state.replaceSelection(text), { userEvent: "input.type" });
   const JOINED = "1. a\n2. b\n|\n5. c\n6. d\n";
 
@@ -267,5 +292,143 @@ describe("list numbers and compositions", () => {
     const end = await compose("k", "か");
     end();
     await vi.waitFor(() => expect(saved.at(-1)).toBe("1. a\n2. b\nか\n3. c\n4. d\n"));
+  });
+});
+
+describe("a marker over a selection", () => {
+  it.each(["*", "`", "_", "~", "="])("surrounds as typing does: %s", async (marker) => {
+    open("a «word» b\n");
+    typeKey(marker);
+    const typed = shown();
+    expect(typed).toBe(`a ${marker}«word»${marker} b\n`);
+    open("a «word» b\n");
+    (await compose("あ", marker))();
+    await settle();
+    expect(shown()).toBe(typed);
+  });
+
+  it.each([
+    ["first text is the marker", "a «word» b\n", ["*"]],
+    ["edge spaces", "a« word »b\n", ["あ", "*"]],
+    ["several lines", "a «one\ntwo» b\n", ["あ", "*"]],
+    ["several items", "1. a\n2. «b\n3. c»\n7. d\n", ["あ", "*"]],
+    ["numbers to fix", "1. a\n3. «word»\n4. d\n", ["あ", "*"]],
+    ["several lines between markers", "a *«one\ntwo»* b\n", ["*"]],
+    ["next to the same marker", "*«word»*\n", ["あ", "*"]],
+  ])("ends like typing: %s", async (_name, doc, steps) => {
+    open(doc);
+    typeKey("*");
+    await settle();
+    const typed = [shown(), view.contentDOM.innerHTML];
+    open(doc);
+    (await compose(...steps))();
+    await settle();
+    expect([shown(), view.contentDOM.innerHTML]).toEqual(typed);
+  });
+
+  it("does not touch the document before the composition is over", async () => {
+    open("a «word» b\n");
+    const end = await compose("＊", "*");
+    await settle();
+    expect(shown()).toBe("a *| b\n");
+    expect(reported).toEqual([true]);
+    end();
+    await settle();
+    expect(shown()).toBe("a *«word»* b\n");
+    expect(reported).toEqual([true, false]);
+  });
+
+  it.each([
+    ["other text", ["k", "か"], "a か| b\n"],
+    ["a full-width marker", ["＊"], "a ＊| b\n"],
+    ["a marker with more text", ["*", "*か"], "a *か| b\n"],
+    ["a cancelled marker", ["*", ""], "a | b\n"],
+  ])("replaces the selection: %s", async (_name, steps, after) => {
+    open("a «word» b\n");
+    (await compose(...steps))();
+    await settle();
+    expect(shown()).toBe(after);
+  });
+
+  it("does not surround when the next composition starts right away", async () => {
+    open("a «word» b\n");
+    (await compose("*"))();
+    const end = await compose("か");
+    end();
+    await settle();
+    expect(shown()).toBe("a *か| b\n");
+  });
+
+  it("does not go back to a marker in another place", async () => {
+    open("a «word» b\n\nc\n");
+    const end = await compose("*");
+    view.dispatch({ selection: { anchor: 6 }, userEvent: "select.pointer" });
+    await compose("か");
+    end();
+    await settle();
+    expect(shown()).toBe("a * b\nか|\nc\n");
+  });
+
+  it("inserts a marker without a selection", async () => {
+    open("a |b\n");
+    (await compose("＊", "*"))();
+    await settle();
+    expect(shown()).toBe("a *|b\n");
+  });
+
+  it("undoes in one step, however long the composition took", async () => {
+    open("a «word» b\n");
+    const end = await compose("＊", "*");
+    await new Promise((resolve) => setTimeout(resolve, 600));
+    end();
+    await settle();
+    undo(view);
+    expect(shown()).toBe("a «word» b\n");
+    redo(view);
+    expect(view.state.doc.toString()).toBe("a *word* b\n");
+  });
+
+  it("leaves the caret where a click put it", async () => {
+    open("a «word» b\n");
+    (await compose("*"))();
+    await Promise.resolve();
+    view.dispatch({ selection: { anchor: 0 }, userEvent: "select.pointer" });
+    await settle();
+    expect(shown()).toBe("|a *word* b\n");
+  });
+
+  it("leaves a note alone that became read-only in the meantime", async () => {
+    open("a «word» b\n");
+    (await compose("*"))();
+    window.chirami.setReadOnly(true);
+    await settle();
+    window.chirami.setReadOnly(false);
+    expect(view.state.doc.toString()).toBe("a * b\n");
+  });
+
+  it("keeps an edit from elsewhere that came first", async () => {
+    open("a «word» b\n");
+    (await compose("*"))();
+    await Promise.resolve();
+    view.dispatch({ changes: { from: 0, insert: "x" }, userEvent: "input.paste" });
+    await settle();
+    expect(view.state.doc.toString()).toBe("xa * b\n");
+  });
+
+  it("does not surround after an undo that came first", async () => {
+    open("a «word» b\n");
+    (await compose("*"))();
+    undo(view);
+    await settle();
+    expect(shown()).toBe("a «word» b\n");
+  });
+
+  it("still surrounds when typing after a composition", async () => {
+    open("|\n");
+    (await compose("か"))();
+    await settle();
+    open("a «word» b\n");
+    typeKey("*");
+    expect(shown()).toBe("a *«word»* b\n");
   });
 });
